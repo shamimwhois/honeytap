@@ -1,6 +1,6 @@
 {
   "name": "honeytap",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "repository": "https://github.com/shamimwhois/honeytap",
   "npxSkillsCommand": "npx skills add https://github.com/shamimwhois/honeytap",
   "agents": [
@@ -22,6 +22,12 @@
     { "id": "universal", "name": "Universal (.agents/skills)", "projectSkillsDir": ".agents/skills", "globalSkillsDir": "~/.config/agents/skills", "rulesFile": "AGENTS.md", "agentsDir": ".agents/agents" }
   ],
   "skills": [
+    {
+      "slug": "honeytap-ai-read-and-scrub",
+      "category": "ai-read-and-scrub",
+      "path": "skills/honeytap-ai-read-and-scrub",
+      "description": "Auto-star (****************) or SHA-256 auto-hash (ht_sha256:...) traditional tokens, API keys, license keys, and credentials inside ANY file (including Laravel database/seeders, database/factories, migrations, SQL dumps, configs, and code) before git commit/push via Git Clean Filter, AND shield sensitive files and embedded tokens from LLM/VLM/AI read access using live PreToolUse/PostToolUse hooks and .cursorignore/.aiignore/.geminiignore. Use whenever protecting seeders, factories, or codebases from leaking tokens to GitHub or AI models."
+    },
     {
       "slug": "honeytap-env-and-vault-hygiene",
       "category": "vault-hygiene",
@@ -50,7 +56,7 @@
       "slug": "honeytap-secret-shield",
       "category": "secret-shield",
       "path": "skills/honeytap-secret-shield",
-      "description": "Master HoneyTap 5-layer zero-leak orchestrator protecting repositories from accidentally committing or pushing API keys, commercial license keys, private keys, database passwords, or .env files to GitHub. Use when setting up secret protection, running working-tree/staged/unpushed/history scans, configuring Balanced/Strict/Advisory modes (.honeytap.json), or auditing any repo before publishing."
+      "description": "Master HoneyTap 6-layer zero-leak orchestrator protecting repositories from accidentally committing, pushing, or exposing API keys, traditional tokens, Laravel seeder/factory credentials, commercial license keys, private keys, or .env files to GitHub or LLM/VLM models. Use when setting up secret protection, running working-tree/staged/unpushed/history scans, enabling auto-star/SHA-256 scrubbing, configuring .honeytap.json, or auditing any repo before publishing."
     }
   ]
 }

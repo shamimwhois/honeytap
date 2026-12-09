@@ -1,8 +1,8 @@
 {
   "name": "honeytap",
   "displayName": "HoneyTap — Zero-Leak Secret Shield",
-  "version": "1.0.0",
-  "description": "5-layer zero-leak security shield preventing API keys, commercial license keys, private keys, and .env credentials from ever being committed or pushed to GitHub. Includes automatic .gitignore hardening, live AI PreToolUse write/git guard, native Git pre-commit/pre-push hooks, zero-dependency CLI scanner (text/JSON/SARIF), incident response playbook, and multi-IDE support.",
+  "version": "2.0.0",
+  "description": "6-layer zero-leak security shield preventing API keys, traditional tokens, Laravel seeder/factory credentials, commercial license keys, private keys, and .env files from ever reaching GitHub or LLM/VLM context windows. Includes automatic .gitignore hardening, Auto-Star/SHA-256 Git Clean Filter scrubbing, live AI PreToolUse/PostToolUse read/write/git redaction, native Git hooks, 55 zero-dependency detectors, and multi-IDE support.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Shamim",
@@ -14,8 +14,8 @@
   },
   "homepage": "https://github.com/shamimwhois/honeytap#readme",
   "suggestedPrompts": [
-    "Protect this repository with HoneyTap: auto-harden .gitignore, untrack any sensitive files safely, and install Git pre-commit/pre-push hooks",
-    "Scan this repository (working tree, staged changes, and git history) for leaked API keys, license keys, or private keys using HoneyTap",
-    "Add HoneyTap SHA-pinned GitHub Actions secret scanning with SARIF upload and check our GitHub Push Protection setup"
+    "Protect this repository with HoneyTap: auto-harden .gitignore, enable Auto-Star/SHA-256 Git Clean Filter scrubbing, generate AI ignore shields, and install Git hooks",
+    "Scan and auto-scrub traditional tokens and credentials in Laravel seeders, factories, migrations, and configs using HoneyTap",
+    "Add HoneyTap SHA-pinned GitHub Actions secret scanning with SARIF upload and verify our LLM/VLM read shield setup"
   ]
 }

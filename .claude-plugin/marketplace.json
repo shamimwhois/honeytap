@@ -8,8 +8,8 @@
   "plugins": [
     {
       "name": "honeytap",
-      "description": "5-layer zero-leak secret shield preventing API keys, license keys, private keys, and .env credentials from ever reaching GitHub.",
-      "version": "1.0.0",
+      "description": "6-layer zero-leak secret shield with Auto-Star/SHA-256 scrubbing and LLM/VLM read redaction preventing API keys, traditional tokens, Laravel seeder/factory secrets, license keys, and .env files from ever reaching GitHub or AI models.",
+      "version": "2.0.0",
       "source": "./",
       "author": {
         "name": "Shamim",

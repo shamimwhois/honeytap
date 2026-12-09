@@ -1,7 +1,7 @@
 {
   "name": "honeytap",
-  "version": "1.0.0",
-  "description": "HoneyTap 5-Layer Zero-Leak Secret Shield — Auto-.gitignore, live PreToolUse write/git guard, native Git pre-commit/pre-push hooks, 45 redacted secret/license detectors, incident response playbook & GitHub Actions SARIF CI.",
+  "version": "2.0.0",
+  "description": "HoneyTap 6-Layer Zero-Leak Secret Shield — Auto-.gitignore, Auto-Star/SHA-256 Git Clean Filter scrubbing, live PreToolUse/PostToolUse LLM/VLM read/write/git redaction, native Git hooks, 55 token/secret/Laravel detectors & GitHub Actions SARIF CI.",
   "author": {
     "name": "Shamim",
     "url": "https://github.com/shamimwhois"

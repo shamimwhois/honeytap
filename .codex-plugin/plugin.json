@@ -1,7 +1,7 @@
 {
   "name": "honeytap",
-  "version": "1.0.0",
-  "description": "5-layer zero-leak secret shield preventing API keys, commercial license keys, private keys, and .env credentials from ever being committed or pushed to GitHub.",
+  "version": "2.0.0",
+  "description": "6-layer zero-leak secret shield with Auto-Star/SHA-256 scrubbing and LLM/VLM read redaction preventing API keys, traditional tokens, Laravel seeder/factory secrets, license keys, private keys, and .env credentials from ever reaching GitHub or AI models.",
   "author": {
     "name": "Shamim",
     "url": "https://github.com/shamimwhois"
@@ -9,12 +9,12 @@
   "homepage": "https://github.com/shamimwhois/honeytap",
   "repository": "https://github.com/shamimwhois/honeytap",
   "license": "MIT",
-  "keywords": ["honeytap", "security", "secrets", "gitignore", "codex", "skills"],
+  "keywords": ["honeytap", "security", "secrets", "gitignore", "codex", "skills", "llm-security"],
   "skills": "./skills/",
   "interface": {
     "displayName": "HoneyTap — Zero-Leak Secret Shield",
-    "shortDescription": "Never push API keys, license keys, or .env credentials to GitHub",
-    "longDescription": "Zero-dependency 5-layer secret shield combining automatic .gitignore hardening, safe git rm --cached untracking, live AI PreToolUse write/git guards, native Git pre-commit/pre-push hooks, 45 redacted secret detectors with SARIF export, and incident response playbooks.",
+    "shortDescription": "Auto-star/SHA-256 scrub tokens & shield secrets from GitHub and LLMs/VLMs",
+    "longDescription": "Zero-dependency 6-layer secret shield combining automatic .gitignore hardening, Auto-Star/SHA-256 Git Clean Filter scrubbing across any file (including Laravel seeders/factories/SQL), live AI PreToolUse/PostToolUse read/write/git redaction, .cursorignore/.aiignore/.geminiignore generation, native Git hooks, 55 secret/token detectors with SARIF export, and incident response playbooks.",
     "developerName": "Shamim (shamimwhois)",
     "category": "Security",
     "capabilities": ["Interactive", "Read", "Write"],

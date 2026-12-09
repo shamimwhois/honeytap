@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * HoneyTap Universal Plugin Validator & 5-Layer Security Smoke Test Suite
+ * HoneyTap Universal Plugin Validator & 6-Layer Security Smoke Test Suite
  *
  * Zero external dependencies (Node 22+ ESM).
  * Synthesizes test credentials dynamically via string assembly so no literal
@@ -35,6 +35,17 @@ assert(fs.existsSync(path.join(ROOT, pluginJson.logo)), `Missing logo: ${pluginJ
 
 const hooksJson = JSON.parse(readUtf8('hooks.json'));
 assert(JSON.stringify(hooksJson).includes('pre-tool-guard.mjs'), 'hooks.json must reference scripts/pre-tool-guard.mjs');
+assert(JSON.stringify(hooksJson).includes('post-read-redact.mjs'), 'hooks.json must reference scripts/post-read-redact.mjs');
+for (const [eventName, entries] of Object.entries(hooksJson.hooks || {})) {
+  for (const entry of entries || []) {
+    for (const h of entry.hooks || []) {
+      const m = String(h.command || '').match(/(\.\/scripts\/[^\s"']+\.mjs)/);
+      if (m) {
+        assert(fs.existsSync(path.join(ROOT, m[1])), `hooks.json ${eventName} target missing on disk: ${m[1]}`);
+      }
+    }
+  }
+}
 
 const crossIdeManifests = [
   'package.json',
@@ -81,13 +92,13 @@ assert(
 );
 
 // 2. Validate detector counts
-assert(SECRET_RULES.length === 45, `Expected 45 secret detectors, found ${SECRET_RULES.length}`);
+assert(SECRET_RULES.length === 55, `Expected 55 secret detectors, found ${SECRET_RULES.length}`);
 assert(SENSITIVE_FILE_RULES.length === 8, `Expected 8 sensitive file rules, found ${SENSITIVE_FILE_RULES.length}`);
 
 // 3. Validate strict agentskills.io YAML frontmatter & catalog parity
 const skillsDir = path.join(ROOT, 'skills');
 const skillDirs = fs.readdirSync(skillsDir).filter((d) => fs.statSync(path.join(skillsDir, d)).isDirectory()).sort();
-assert(skillDirs.length === 5, `Expected 5 HoneyTap skills, found ${skillDirs.length}`);
+assert(skillDirs.length === 6, `Expected 6 HoneyTap skills, found ${skillDirs.length}`);
 
 for (const dir of skillDirs) {
   const txt = fs.readFileSync(path.join(skillsDir, dir, 'SKILL.md'), 'utf8');
@@ -193,9 +204,12 @@ for (const wf of workflowPaths) {
 const jsScripts = [
   'lib/rules.mjs',
   'lib/scanner.mjs',
+  'lib/sanitizer.mjs',
+  'lib/ai-shield.mjs',
   'lib/gitignore.mjs',
   'lib/git-hooks.mjs',
   'scripts/pre-tool-guard.mjs',
+  'scripts/post-read-redact.mjs',
   'scripts/validate-plugin.mjs',
   'bin/honeytap.mjs',
   'index.js',
@@ -219,10 +233,15 @@ const syntheticLicense = ['HTL9', 'X8K2', 'Q4M7', 'Z3P5', 'W6R1'].join('-');
 const syntheticPem = ['-----BEGIN ', 'OPENSSH PRIVATE KEY-----'].join('');
 const syntheticMedium = ['M9xK4pL2', 'qR8tW5zN', '7bJ3vC6dF1gH0yS'].join('');
 const syntheticPass = ['P9xK4m', 'L2qR8t', 'W5zN'].join('');
+const syntheticBearer = ['B8rK2mP7', 'qL4xW9zN', '3vJ6cH1d', 'F0gY5sA2'].join('');
+const syntheticSanctum = ['42|', 'k9M2pQ7w', 'R4xL8zN3', 'vJ6cH1dF', '0gY5sA2e', 'U4iO6tB9'].join('');
+const syntheticClientSec = ['cs_9xK2m', 'P7qR4tW8', 'zL5vN3bJ', '6cH1dF0g'].join('');
+const syntheticDbPass = ['Db9xK4mL', '2qR8tW5z'].join('');
 
 try {
   const cli = path.join(ROOT, 'bin', 'honeytap.mjs');
   const guard = path.join(ROOT, 'scripts', 'pre-tool-guard.mjs');
+  const postRedactor = path.join(ROOT, 'scripts', 'post-read-redact.mjs');
 
   const repoDir = path.join(tmpDir, 'demo-repo');
   fs.mkdirSync(repoDir, { recursive: true });
@@ -439,7 +458,226 @@ try {
   await oc.setup({
     skill: { transform: async (fn) => fn({ add: (s) => v2Ids.push(s.id) }) },
   });
-  assert(v2Ids.length === 5, `OpenCode V2 registered ${v2Ids.length} skills, expected 5`);
+  assert(v2Ids.length === 6, `OpenCode V2 registered ${v2Ids.length} skills, expected 6`);
+
+  // 6h. v2.0.0 — Laravel Seeder/Factory Traditional Token Detection + Auto-Star & SHA-256 Auto-Hash Idempotency
+  const laravelRepo = path.join(tmpDir, 'laravel-demo');
+  fs.mkdirSync(path.join(laravelRepo, 'database', 'seeders'), { recursive: true });
+  fs.mkdirSync(path.join(laravelRepo, 'database', 'factories'), { recursive: true });
+  execFileSync('git', ['init', '-b', 'main'], { cwd: laravelRepo, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.email', 'ci@honeytap.local'], { cwd: laravelRepo, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.name', 'HoneyTap CI'], { cwd: laravelRepo, stdio: 'ignore' });
+
+  const seederPath = path.join(laravelRepo, 'database', 'seeders', 'AdminSeeder.php');
+  const factoryPath = path.join(laravelRepo, 'database', 'factories', 'ApiClientFactory.php');
+  fs.writeFileSync(
+    seederPath,
+    [
+      '<?php',
+      '$sanctum = "' + syntheticSanctum + '";',
+      "$header = 'Authorization: Bearer " + syntheticBearer + "';",
+      "$pw = Hash::make('" + syntheticPass + "');",
+      "$row = ['api_token' => '" + syntheticClientSec + "'];",
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  fs.writeFileSync(
+    factoryPath,
+    [
+      '<?php',
+      "return ['client_secret' => '" + syntheticClientSec + "', 'webhook_secret' => '" + syntheticMedium + "'];",
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+
+  const lScan = spawnSync(process.execPath, [cli, 'scan', laravelRepo, '--working-tree', '--json'], { encoding: 'utf8' });
+  const lParsed = JSON.parse(lScan.stdout);
+  assert(lParsed.totalFindings >= 5, `Expected >=5 Laravel seeder/factory token findings, got ${lParsed.totalFindings}`);
+  assert(!lScan.stdout.includes(syntheticSanctum) && !lScan.stdout.includes(syntheticBearer), 'RAW LARAVEL TOKEN LEAKED IN SCAN OUTPUT!');
+
+  // In-place Auto-Star scrub on AdminSeeder.php
+  const starRes = spawnSync(process.execPath, [cli, 'sanitize', seederPath, '--style', 'star', '--write', '--json'], { encoding: 'utf8' });
+  assert(starRes.status === 0, `honeytap sanitize --style star failed: ${starRes.stderr}`);
+  const starredSeeder = fs.readFileSync(seederPath, 'utf8');
+  assert(
+    starredSeeder.includes('****************') &&
+      !starredSeeder.includes(syntheticSanctum) &&
+      !starredSeeder.includes(syntheticBearer) &&
+      !starredSeeder.includes(syntheticPass) &&
+      !starredSeeder.includes(syntheticClientSec),
+    'Auto-Star sanitizer missed tokens in Laravel seeder!',
+  );
+
+  // In-place SHA-256 Auto-Hash scrub on ApiClientFactory.php
+  const hashRes = spawnSync(process.execPath, [cli, 'sanitize', factoryPath, '--style', 'hash', '--write', '--json'], { encoding: 'utf8' });
+  assert(hashRes.status === 0, `honeytap sanitize --style hash failed: ${hashRes.stderr}`);
+  const hashedFactory = fs.readFileSync(factoryPath, 'utf8');
+  assert(
+    /ht_sha256:[a-f0-9]{24}/.test(hashedFactory) &&
+      !hashedFactory.includes(syntheticClientSec) &&
+      !hashedFactory.includes(syntheticMedium),
+    'SHA-256 Auto-Hash sanitizer missed tokens in Laravel factory!',
+  );
+
+  // Idempotency: scanning after starring & hashing MUST yield 0 findings
+  const postScrubScan = spawnSync(process.execPath, [cli, 'scan', laravelRepo, '--working-tree', '--fail-on-any', '--json'], { encoding: 'utf8' });
+  assert(postScrubScan.status === 0, `Post-sanitize repo should have 0 findings, got: ${postScrubScan.stdout}`);
+
+  // 6i. v2.0.0 — Automatic Git Clean Filter Auto-Hash on `git add` + `git commit` + AI Ignore Shield
+  const scrubRepo = path.join(tmpDir, 'clean-filter-repo');
+  fs.mkdirSync(path.join(scrubRepo, 'database', 'seeders'), { recursive: true });
+  execFileSync('git', ['init', '-b', 'main'], { cwd: scrubRepo, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.email', 'ci@honeytap.local'], { cwd: scrubRepo, stdio: 'ignore' });
+  execFileSync('git', ['config', 'user.name', 'HoneyTap CI'], { cwd: scrubRepo, stdio: 'ignore' });
+
+  // Also seed `.gitattributes` with an existing Git LFS filter to verify HoneyTap preserves it!
+  fs.writeFileSync(path.join(scrubRepo, '.gitattributes'), '*.psd filter=lfs diff=lfs merge=lfs -text\n*.json filter=customjson\n', 'utf8');
+
+  const fullProtect = spawnSync(
+    process.execPath,
+    [cli, 'protect', scrubRepo, '--git-hooks', '--auto-scrub', '--style', 'hash', '--ai-shield', '--json'],
+    { encoding: 'utf8' },
+  );
+  assert(fullProtect.status === 0, `protect --auto-scrub --ai-shield failed: ${fullProtect.stderr}`);
+  for (const aiFile of ['.cursorignore', '.aiignore', '.geminiignore']) {
+    assert(fs.existsSync(path.join(scrubRepo, aiFile)), `Missing AI ignore shield file: ${aiFile}`);
+  }
+
+  // Verify existing `.gitattributes` filters (e.g. Git LFS and customjson) are NOT overridden by info/attributes
+  const psdFilter = execFileSync('git', ['check-attr', 'filter', '--', 'design.psd'], { cwd: scrubRepo, encoding: 'utf8' });
+  assert(psdFilter.includes('filter: lfs'), `Expected *.psd to keep filter=lfs, got: ${psdFilter}`);
+  const customJsonFilter = execFileSync('git', ['check-attr', 'filter', '--', 'data.json'], { cwd: scrubRepo, encoding: 'utf8' });
+  assert(customJsonFilter.includes('filter: customjson'), `Expected *.json to keep filter=customjson, got: ${customJsonFilter}`);
+
+  // Verify non-UTF-8 (Latin-1 0xE9) file passed to filter-clean is returned byte-for-byte unchanged
+  const latin1Buf = Buffer.concat([Buffer.from('caf'), Buffer.from([0xe9]), Buffer.from(` token="${syntheticSanctum}"\n`)]);
+  const latin1Clean = spawnSync(process.execPath, [cli, 'filter-clean', '--style', 'hash', '--path', 'legacy.php'], { input: latin1Buf });
+  assert(latin1Clean.status === 0 && Buffer.compare(latin1Clean.stdout, latin1Buf) === 0, 'filter-clean corrupted non-UTF-8 Latin-1 bytes!');
+
+  const paySeeder = path.join(scrubRepo, 'database', 'seeders', 'PaymentSeeder.php');
+  fs.writeFileSync(
+    paySeeder,
+    `<?php\n$stripe = "${syntheticStripe}";\n$sanctum = "${syntheticSanctum}";\n$db = "mysql://admin:${syntheticDbPass}@127.0.0.1:3306/app";\n`,
+    'utf8',
+  );
+  // Also stage a tiny binary PNG header to verify clean filter preserves binary bytes
+  const binPath = path.join(scrubRepo, 'pixel.png');
+  const binData = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  fs.writeFileSync(binPath, binData);
+
+  execFileSync('git', ['add', '.'], { cwd: scrubRepo, stdio: 'ignore' });
+  execFileSync('git', ['commit', '-m', 'feat: seeders auto-hashed by HoneyTap'], { cwd: scrubRepo, stdio: 'ignore' });
+
+  const committedSeeder = execFileSync('git', ['show', 'HEAD:database/seeders/PaymentSeeder.php'], { cwd: scrubRepo, encoding: 'utf8' });
+  assert(
+    /ht_sha256:[a-f0-9]{24}/.test(committedSeeder) &&
+      committedSeeder.includes('mysql://admin:ht_sha256:') &&
+      !committedSeeder.includes(syntheticStripe) &&
+      !committedSeeder.includes(syntheticSanctum) &&
+      !committedSeeder.includes(syntheticDbPass),
+    `Git Clean Filter failed to auto-hash committed seeder blob:\n${committedSeeder}`,
+  );
+  const committedBin = execFileSync('git', ['show', 'HEAD:pixel.png'], { cwd: scrubRepo });
+  assert(Buffer.compare(committedBin, binData) === 0, 'Git Clean Filter corrupted binary PNG bytes!');
+
+  // Clean uninstall of clean filter + AI ignore shield
+  const cleanUnhook = spawnSync(process.execPath, [cli, 'uninstall-hooks', scrubRepo, '--json'], { encoding: 'utf8' });
+  assert(cleanUnhook.status === 0, `uninstall-hooks (with clean filter) failed: ${cleanUnhook.stderr}`);
+  const aiRemove = spawnSync(process.execPath, [cli, 'ai-shield', scrubRepo, '--remove', '--json'], { encoding: 'utf8' });
+  assert(aiRemove.status === 0 && !fs.existsSync(path.join(scrubRepo, '.cursorignore')), 'ai-shield --remove failed');
+
+  // 6j. v2.0.0 — Live AI / LLM / VLM Read Shield (PreToolUse + PostToolUse overwriteResult)
+  const rEnvDeny = runGuard('read_file', { Path: path.join(repoDir, '.env') });
+  assert(rEnvDeny.decision === 'deny', `Expected PreToolUse deny reading .env, got ${JSON.stringify(rEnvDeny)}`);
+
+  const rLicDeny = runGuard('view_file', { AbsolutePath: path.join(repoDir, 'license.key') });
+  assert(rLicDeny.decision === 'deny', `Expected PreToolUse deny reading license.key, got ${JSON.stringify(rLicDeny)}`);
+
+  const rExampleOk = runGuard('read_file', { Path: path.join(repoDir, '.env.example') });
+  assert(rExampleOk.decision === 'allow', `Expected PreToolUse allow reading .env.example, got ${JSON.stringify(rExampleOk)}`);
+
+  const rCatDeny = runGuard('run_command', { CommandLine: 'cat .env' });
+  assert(rCatDeny.decision === 'deny', `Expected PreToolUse deny on "cat .env", got ${JSON.stringify(rCatDeny)}`);
+
+  const rPrintEnvDeny = runGuard('run_command', { CommandLine: 'printenv' });
+  assert(rPrintEnvDeny.decision === 'deny', `Expected PreToolUse deny on "printenv", got ${JSON.stringify(rPrintEnvDeny)}`);
+
+  const rPsEnvDeny = runGuard('run_command', { CommandLine: 'Get-ChildItem Env:' });
+  assert(rPsEnvDeny.decision === 'deny', `Expected PreToolUse deny on "Get-ChildItem Env:", got ${JSON.stringify(rPsEnvDeny)}`);
+
+  // Bare `env` dump -> deny; `env VAR=val safe-cmd` -> allow; leading env assignment `HT_CHECK=1 cat .env` -> deny
+  const rBareEnvDeny = runGuard('run_command', { CommandLine: 'env' });
+  assert(rBareEnvDeny.decision === 'deny', `Expected PreToolUse deny on bare "env", got ${JSON.stringify(rBareEnvDeny)}`);
+
+  const rEnvRunSafe = runGuard('run_command', { CommandLine: 'env NODE_ENV=test echo ok' });
+  assert(rEnvRunSafe.decision === 'allow', `Expected PreToolUse allow on "env NODE_ENV=test echo ok", got ${JSON.stringify(rEnvRunSafe)}`);
+
+  const rAssignedCatDeny = runGuard('run_command', { CommandLine: 'HT_CHECK=1 cat .env' });
+  assert(rAssignedCatDeny.decision === 'deny', `Expected PreToolUse deny on "HT_CHECK=1 cat .env", got ${JSON.stringify(rAssignedCatDeny)}`);
+
+  // PostToolUse live redaction on a regular file containing an embedded token
+  const runPostRedact = (targetFile, cwdDir) => {
+    const payload = JSON.stringify({
+      cwd: cwdDir,
+      workspacePaths: [cwdDir],
+      toolCall: { name: 'read_file', args: { Path: targetFile } },
+    });
+    const res = spawnSync(process.execPath, [postRedactor], { input: payload, encoding: 'utf8' });
+    assert(res.status === 0, `post-read-redact exited ${res.status}: ${res.stderr}`);
+    return JSON.parse(res.stdout.trim());
+  };
+
+  const liveSeeder = path.join(repoDir, 'database', 'seeders', 'LiveTokenSeeder.php');
+  fs.mkdirSync(path.dirname(liveSeeder), { recursive: true });
+  fs.writeFileSync(liveSeeder, `<?php\n$tok = "${syntheticSanctum}";\n$hdr = "Authorization: Bearer ${syntheticBearer}";\n`, 'utf8');
+
+  // Shell `cat` and unredacted single-file `grep_search` on a regular file containing raw tokens MUST be denied!
+  const rCatSeederDeny = runGuard('run_command', { CommandLine: `cat "${liveSeeder}"` });
+  assert(rCatSeederDeny.decision === 'deny', `Expected PreToolUse deny on shell cat of raw-token seeder, got ${JSON.stringify(rCatSeederDeny)}`);
+
+  const rGrepSeederDeny = runGuard('grep_search', { SearchPath: liveSeeder, Query: 'Bearer' });
+  assert(rGrepSeederDeny.decision === 'deny', `Expected PreToolUse deny on grep_search of raw-token seeder, got ${JSON.stringify(rGrepSeederDeny)}`);
+
+  // Directory `grep_search` on protected repo (where .env IS gitignored) -> allow; on repo with UNIGNORED .env -> deny!
+  const rGrepProtectedOk = runGuard('grep_search', { SearchPath: repoDir, Query: 'ok' });
+  assert(rGrepProtectedOk.decision === 'allow', `Expected allow grep_search on protected repo with gitignored .env, got ${JSON.stringify(rGrepProtectedOk)}`);
+
+  const unignoredDir = path.join(tmpDir, 'unignored-env-dir');
+  fs.mkdirSync(unignoredDir, { recursive: true });
+  fs.writeFileSync(path.join(unignoredDir, '.env'), `SECRET=${syntheticStripe}\n`, 'utf8');
+  const unignoredGrepPayload = JSON.stringify({
+    cwd: unignoredDir,
+    workspacePaths: [unignoredDir],
+    toolCall: { name: 'grep_search', args: { SearchPath: unignoredDir, Query: 'SECRET' } },
+  });
+  const unignoredGrepRes = JSON.parse(spawnSync(process.execPath, [guard], { input: unignoredGrepPayload, encoding: 'utf8' }).stdout.trim());
+  assert(unignoredGrepRes.decision === 'deny', `Expected deny grep_search on directory with unignored .env, got ${JSON.stringify(unignoredGrepRes)}`);
+
+  // Default star redaction
+  const postStar = runPostRedact(liveSeeder, repoDir);
+  assert(
+    typeof postStar.overwriteResult === 'string' &&
+      postStar.overwriteResult.includes('****************') &&
+      !postStar.overwriteResult.includes(syntheticSanctum) &&
+      !postStar.overwriteResult.includes(syntheticBearer),
+    `PostToolUse star redaction failed: ${JSON.stringify(postStar)}`,
+  );
+
+  // Hash mode via .honeytap.json
+  fs.writeFileSync(path.join(repoDir, '.honeytap.json'), JSON.stringify({ sanitizeStyle: 'hash' }), 'utf8');
+  const postHash = runPostRedact(liveSeeder, repoDir);
+  assert(
+    typeof postHash.overwriteResult === 'string' &&
+      /ht_sha256:[a-f0-9]{24}/.test(postHash.overwriteResult) &&
+      !postHash.overwriteResult.includes(syntheticSanctum),
+    `PostToolUse SHA-256 hash redaction failed: ${JSON.stringify(postHash)}`,
+  );
+
+  // Clean file returns {} untouched
+  const postClean = runPostRedact(path.join(repoDir, 'app.js'), repoDir);
+  assert(Object.keys(postClean).length === 0, `PostToolUse should return {} on clean file, got ${JSON.stringify(postClean)}`);
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
@@ -457,7 +695,7 @@ const summary = {
   readmeAnchorsChecked,
   jsScriptsChecked: jsScripts.length,
   workflowsChecked: workflowPaths.length,
-  smokeTests: errors.length === smokeStartErrors ? 'passed (Protect + Untrack + Git Hooks + SARIF + PreToolUse Balanced Guard + Redaction + Multi-IDE CLI + OpenCode V1/V2)' : 'failed',
+  smokeTests: errors.length === smokeStartErrors ? 'passed (Protect + Untrack + Git Hooks + SARIF + Auto-Star/SHA-256 Sanitizer + Git Clean Filter + AI/LLM Pre/Post Read Shield + AI Ignore + Multi-IDE CLI + OpenCode V1/V2)' : 'failed',
   errors,
 };
 
