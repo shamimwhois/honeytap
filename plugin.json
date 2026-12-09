@@ -1,0 +1,21 @@
+{
+  "name": "honeytap",
+  "displayName": "HoneyTap — Zero-Leak Secret Shield",
+  "version": "1.0.0",
+  "description": "5-layer zero-leak security shield preventing API keys, commercial license keys, private keys, and .env credentials from ever being committed or pushed to GitHub. Includes automatic .gitignore hardening, live AI PreToolUse write/git guard, native Git pre-commit/pre-push hooks, zero-dependency CLI scanner (text/JSON/SARIF), incident response playbook, and multi-IDE support.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Shamim",
+    "url": "https://github.com/shamimwhois"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shamimwhois/honeytap"
+  },
+  "homepage": "https://github.com/shamimwhois/honeytap#readme",
+  "suggestedPrompts": [
+    "Protect this repository with HoneyTap: auto-harden .gitignore, untrack any sensitive files safely, and install Git pre-commit/pre-push hooks",
+    "Scan this repository (working tree, staged changes, and git history) for leaked API keys, license keys, or private keys using HoneyTap",
+    "Add HoneyTap SHA-pinned GitHub Actions secret scanning with SARIF upload and check our GitHub Push Protection setup"
+  ]
+}

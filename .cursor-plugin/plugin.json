@@ -1,0 +1,17 @@
+{
+  "name": "honeytap",
+  "displayName": "HoneyTap — Zero-Leak Secret Shield",
+  "version": "1.0.0",
+  "description": "5-layer zero-leak secret shield preventing API keys, commercial license keys, private keys, and .env files from ever being committed or pushed to GitHub.",
+  "author": {
+    "name": "Shamim",
+    "url": "https://github.com/shamimwhois"
+  },
+  "homepage": "https://github.com/shamimwhois/honeytap",
+  "repository": "https://github.com/shamimwhois/honeytap",
+  "license": "MIT",
+  "keywords": ["honeytap", "security", "secrets", "gitignore", "cursor", "skills"],
+  "skills": "./skills/",
+  "agents": "./agents/",
+  "rules": "./.cursor/rules/"
+}

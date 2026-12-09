@@ -1,0 +1,86 @@
+{
+  "name": "honeytap",
+  "version": "1.0.0",
+  "description": "HoneyTap — Zero-Leak Secret Shield, Auto-.gitignore, Live PreToolUse Guard, Native Git Hooks & Multi-IDE Agent Skills Package preventing API keys, license keys, and credentials from ever being pushed to GitHub.",
+  "type": "module",
+  "license": "MIT",
+  "author": {
+    "name": "Shamim",
+    "url": "https://github.com/shamimwhois"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shamimwhois/honeytap.git"
+  },
+  "homepage": "https://github.com/shamimwhois/honeytap#readme",
+  "bugs": {
+    "url": "https://github.com/shamimwhois/honeytap/issues"
+  },
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./scanner": "./lib/scanner.mjs",
+    "./gitignore": "./lib/gitignore.mjs",
+    "./rules": "./lib/rules.mjs",
+    "./catalog": "./skills-catalog.json"
+  },
+  "bin": {
+    "honeytap": "./bin/honeytap.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "scripts/",
+    "templates/",
+    "index.js",
+    "skills-catalog.json",
+    "plugin.json",
+    "hooks.json",
+    "gemini-extension.json",
+    "AGENTS.md",
+    "GEMINI.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md",
+    ".claude-plugin/",
+    ".cursor-plugin/",
+    ".codex-plugin/",
+    ".cursor/",
+    ".opencode/",
+    "skills/",
+    "agents/",
+    "rules/",
+    "assets/"
+  ],
+  "scripts": {
+    "validate": "node scripts/validate-plugin.mjs",
+    "scan": "node bin/honeytap.mjs scan . --working-tree --fail-on-block",
+    "protect": "node bin/honeytap.mjs protect . --untrack --git-hooks",
+    "list-skills": "node bin/honeytap.mjs list"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "honeytap",
+    "secret-scanning",
+    "gitignore",
+    "pre-commit",
+    "pre-push",
+    "push-protection",
+    "api-keys",
+    "license-keys",
+    "security",
+    "agent-skills",
+    "skills-sh",
+    "cursor",
+    "opencode",
+    "claude-code",
+    "codex",
+    "antigravity",
+    "github-copilot",
+    "sarif"
+  ]
+}

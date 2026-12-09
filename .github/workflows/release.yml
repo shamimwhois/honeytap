@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'SemVer tag to publish (e.g. v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish-release:
+    name: Validate & Publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG_NAME: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Validate SemVer tag format
+        run: |
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release tag format: $TAG_NAME (expected vX.Y.Z)" >&2
+            exit 1
+          fi
+
+      - name: Checkout release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Run HoneyTap validator & security suite
+        run: node scripts/validate-plugin.mjs
+
+      - name: Verify tag matches plugin.json and extract CHANGELOG notes
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const tag = process.env.TAG_NAME;
+          const version = tag.replace(/^v/, '');
+          const pkg = JSON.parse(fs.readFileSync('plugin.json', 'utf8'));
+          if (pkg.version !== version) {
+            console.error(`Tag ${tag} does not match plugin.json version ${pkg.version}`);
+            process.exit(1);
+          }
+          const lines = fs.readFileSync('CHANGELOG.md', 'utf8').replace(/\r\n/g, '\n').split('\n');
+          const startIdx = lines.findIndex((line) => line.startsWith(`## [${version}]`));
+          if (startIdx === -1) {
+            console.error(`Missing CHANGELOG.md section for [${version}]`);
+            process.exit(1);
+          }
+          const body = [];
+          for (let i = startIdx + 1; i < lines.length; i++) {
+            if (/^---\s*$/.test(lines[i]) || /^## \[/.test(lines[i])) break;
+            body.push(lines[i]);
+          }
+          const notes = body.join('\n').trim();
+          if (!notes) {
+            console.error(`Empty CHANGELOG.md section for [${version}]`);
+            process.exit(1);
+          }
+          const notesFile = path.join(process.env.RUNNER_TEMP || '/tmp', 'release-notes.md');
+          fs.writeFileSync(notesFile, notes + '\n', 'utf8');
+          console.log(`Extracted release notes for ${tag} (${notes.length} bytes)`);
+          NODE
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES_FILE="${RUNNER_TEMP:-/tmp}/release-notes.md"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" --title "$TAG_NAME" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$TAG_NAME" --verify-tag --title "$TAG_NAME" --notes-file "$NOTES_FILE"
+          fi

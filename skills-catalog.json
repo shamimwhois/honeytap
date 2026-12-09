@@ -1,0 +1,56 @@
+{
+  "name": "honeytap",
+  "version": "1.0.0",
+  "repository": "https://github.com/shamimwhois/honeytap",
+  "npxSkillsCommand": "npx skills add https://github.com/shamimwhois/honeytap",
+  "agents": [
+    { "id": "antigravity", "name": "Google Antigravity", "projectSkillsDir": ".agents/skills", "globalSkillsDir": "~/.gemini/config/skills", "rulesFile": "AGENTS.md", "agentsDir": ".agents/agents" },
+    { "id": "cursor", "name": "Cursor", "projectSkillsDir": ".agents/skills", "globalSkillsDir": "~/.cursor/skills", "rulesFile": ".cursor/rules/honeytap-secret-shield.mdc", "agentsDir": ".cursor/agents" },
+    { "id": "opencode", "name": "OpenCode", "projectSkillsDir": ".agents/skills", "globalSkillsDir": "~/.config/opencode/skills", "rulesFile": "AGENTS.md", "agentsDir": ".opencode/agents" },
+    { "id": "claude-code", "name": "Claude Code", "projectSkillsDir": ".claude/skills", "globalSkillsDir": "~/.claude/skills", "rulesFile": "CLAUDE.md", "agentsDir": ".claude/agents" },
+    { "id": "codex", "name": "OpenAI Codex CLI", "projectSkillsDir": ".agents/skills", "globalSkillsDir": "~/.agents/skills", "rulesFile": "AGENTS.md", "agentsDir": ".codex/agents" },
+    { "id": "github-copilot", "name": "GitHub Copilot / VS Code", "projectSkillsDir": ".agents/skills", "globalSkillsDir": "~/.copilot/skills", "rulesFile": ".github/copilot-instructions.md", "agentsDir": ".github/agents" },
+    { "id": "gemini-cli", "name": "Google Gemini CLI", "projectSkillsDir": ".agents/skills", "globalSkillsDir": "~/.gemini/skills", "rulesFile": "GEMINI.md", "agentsDir": ".gemini/agents" },
+    { "id": "windsurf", "name": "Windsurf", "projectSkillsDir": ".windsurf/skills", "globalSkillsDir": "~/.codeium/windsurf/skills", "rulesFile": ".windsurf/rules/honeytap-secret-shield.md", "agentsDir": null },
+    { "id": "cline", "name": "Cline", "projectSkillsDir": ".agents/skills", "globalSkillsDir": "~/.agents/skills", "rulesFile": "AGENTS.md", "agentsDir": null },
+    { "id": "roo", "name": "Roo Code", "projectSkillsDir": ".roo/skills", "globalSkillsDir": "~/.roo/skills", "rulesFile": ".roo/rules/honeytap-secret-shield.md", "agentsDir": null },
+    { "id": "kiro-cli", "name": "Kiro CLI", "projectSkillsDir": ".kiro/skills", "globalSkillsDir": "~/.kiro/skills", "rulesFile": "AGENTS.md", "agentsDir": null },
+    { "id": "trae", "name": "Trae", "projectSkillsDir": ".trae/skills", "globalSkillsDir": "~/.trae/skills", "rulesFile": "AGENTS.md", "agentsDir": null },
+    { "id": "amp", "name": "Amp", "projectSkillsDir": ".agents/skills", "globalSkillsDir": "~/.config/agents/skills", "rulesFile": "AGENTS.md", "agentsDir": null },
+    { "id": "goose", "name": "Goose", "projectSkillsDir": ".goose/skills", "globalSkillsDir": "~/.config/goose/skills", "rulesFile": "AGENTS.md", "agentsDir": null },
+    { "id": "zed", "name": "Zed", "projectSkillsDir": ".agents/skills", "globalSkillsDir": "~/.agents/skills", "rulesFile": "AGENTS.md", "agentsDir": null },
+    { "id": "universal", "name": "Universal (.agents/skills)", "projectSkillsDir": ".agents/skills", "globalSkillsDir": "~/.config/agents/skills", "rulesFile": "AGENTS.md", "agentsDir": ".agents/agents" }
+  ],
+  "skills": [
+    {
+      "slug": "honeytap-env-and-vault-hygiene",
+      "category": "vault-hygiene",
+      "path": "skills/honeytap-env-and-vault-hygiene",
+      "description": "Architectural best practices for keeping API keys, commercial license keys, and credentials completely out of source control using .env.example templates, typed config indirection, CI OIDC federation, encrypted secret vaults (1Password, HashiCorp Vault, AWS Secrets Manager, GitHub Environments), and zero-leak logging."
+    },
+    {
+      "slug": "honeytap-git-hooks-and-ci",
+      "category": "hooks-and-ci",
+      "path": "skills/honeytap-git-hooks-and-ci",
+      "description": "Configure local Git pre-commit and pre-push secret-blocking hooks, drop a SHA-pinned GitHub Actions HoneyTap secret scanning workflow with SARIF Code Scanning upload, and enable native GitHub Secret Scanning and Push Protection. Use when hardening local Git workflows or CI/CD pipelines against accidental secret pushes."
+    },
+    {
+      "slug": "honeytap-gitignore-guard",
+      "category": "gitignore-guard",
+      "path": "skills/honeytap-gitignore-guard",
+      "description": "Automatic .gitignore hardening, custom sensitive file ignoring, and safe git rm --cached untracking for .env files, private keys, cloud service accounts, commercial license files (.lic, license.key), Terraform state, and database dumps so GitHub automatically ignores them. Use whenever initializing a repo, adding new API/license files, or fixing accidentally tracked secret files."
+    },
+    {
+      "slug": "honeytap-incident-response",
+      "category": "incident-response",
+      "path": "skills/honeytap-incident-response",
+      "description": "Emergency secret-leak containment and remediation runbook when an API key, commercial license key, private key, or .env file was already committed or pushed to GitHub. Covers immediate provider revocation and rotation, safe Git history purging with git filter-repo, GitHub cache invalidation, and post-incident verification."
+    },
+    {
+      "slug": "honeytap-secret-shield",
+      "category": "secret-shield",
+      "path": "skills/honeytap-secret-shield",
+      "description": "Master HoneyTap 5-layer zero-leak orchestrator protecting repositories from accidentally committing or pushing API keys, commercial license keys, private keys, database passwords, or .env files to GitHub. Use when setting up secret protection, running working-tree/staged/unpushed/history scans, configuring Balanced/Strict/Advisory modes (.honeytap.json), or auditing any repo before publishing."
+    }
+  ]
+}

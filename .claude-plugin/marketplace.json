@@ -1,0 +1,20 @@
+{
+  "name": "honeytap-marketplace",
+  "description": "Official marketplace catalog for HoneyTap Zero-Leak Secret Shield.",
+  "owner": {
+    "name": "Shamim",
+    "url": "https://github.com/shamimwhois"
+  },
+  "plugins": [
+    {
+      "name": "honeytap",
+      "description": "5-layer zero-leak secret shield preventing API keys, license keys, private keys, and .env credentials from ever reaching GitHub.",
+      "version": "1.0.0",
+      "source": "./",
+      "author": {
+        "name": "Shamim",
+        "url": "https://github.com/shamimwhois"
+      }
+    }
+  ]
+}

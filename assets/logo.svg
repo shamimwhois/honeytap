@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="HoneyTap Logo">
+  <defs>
+    <linearGradient id="ht-gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FBBF24" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
+    <linearGradient id="ht-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+  </defs>
+  <!-- Outer Hexagon Shield with ~10% transparent padding -->
+  <polygon points="64,12 108,37 108,91 64,116 20,91 20,37" fill="url(#ht-dark)" stroke="url(#ht-gold)" stroke-width="6" stroke-linejoin="round" />
+  <!-- Inner Honeycomb Facet -->
+  <polygon points="64,25 97,44 97,84 64,103 31,84 31,44" fill="none" stroke="#F59E0B" stroke-opacity="0.35" stroke-width="2" stroke-linejoin="round" />
+  <!-- Security Lock / Keyhole Emblem -->
+  <path d="M48 60 V50 C48 41.2 55.2 34 64 34 C72.8 34 80 41.2 80 50 V60" fill="none" stroke="url(#ht-gold)" stroke-width="6" stroke-linecap="round" />
+  <rect x="42" y="57" width="44" height="32" rx="7" fill="url(#ht-gold)" />
+  <circle cx="64" cy="70" r="4.5" fill="#0F172A" />
+  <rect x="61.75" y="72" width="4.5" height="9" rx="2" fill="#0F172A" />
+</svg>

@@ -1,0 +1,32 @@
+{
+  "name": "honeytap",
+  "version": "1.0.0",
+  "description": "5-layer zero-leak secret shield preventing API keys, commercial license keys, private keys, and .env credentials from ever being committed or pushed to GitHub.",
+  "author": {
+    "name": "Shamim",
+    "url": "https://github.com/shamimwhois"
+  },
+  "homepage": "https://github.com/shamimwhois/honeytap",
+  "repository": "https://github.com/shamimwhois/honeytap",
+  "license": "MIT",
+  "keywords": ["honeytap", "security", "secrets", "gitignore", "codex", "skills"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "HoneyTap — Zero-Leak Secret Shield",
+    "shortDescription": "Never push API keys, license keys, or .env credentials to GitHub",
+    "longDescription": "Zero-dependency 5-layer secret shield combining automatic .gitignore hardening, safe git rm --cached untracking, live AI PreToolUse write/git guards, native Git pre-commit/pre-push hooks, 45 redacted secret detectors with SARIF export, and incident response playbooks.",
+    "developerName": "Shamim (shamimwhois)",
+    "category": "Security",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": [
+      "Protect this repository with HoneyTap: auto-harden .gitignore, untrack sensitive files safely, and install Git hooks.",
+      "Scan working tree, staged changes, and Git history for leaked API keys or license keys.",
+      "Add HoneyTap GitHub Actions secret scanning with SARIF upload."
+    ],
+    "websiteURL": "https://github.com/shamimwhois/honeytap",
+    "brandColor": "#F59E0B",
+    "composerIcon": "./assets/logo.svg",
+    "logo": "./assets/logo.svg",
+    "screenshots": ["./assets/banner.png"]
+  }
+}
