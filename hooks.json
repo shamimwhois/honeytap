@@ -2,11 +2,23 @@
   "honeytap-secret-and-git-guard": {
     "PreToolUse": [
       {
-        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command",
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|read_file|view_file|view_file_outline|view_code_item|grep_search|run_command",
         "hooks": [
           {
             "type": "command",
             "command": "node ./scripts/pre-tool-guard.mjs",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "read_file|view_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/post-read-redact.mjs",
             "timeout": 15
           }
         ]

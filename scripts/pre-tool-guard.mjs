@@ -31,6 +31,13 @@ import {
 
 const EDIT_TOOLS = new Set(['edit_file', 'replace_file_content', 'multi_replace_file_content', 'edit', 'str_replace']);
 const WRITE_TOOLS = new Set(['write_file', 'write_to_file', 'create_file', 'write']);
+const READ_TOOLS = new Set(['read_file', 'view_file', 'view_file_outline', 'view_code_item', 'grep_search']);
+const UNREDACTED_READ_TOOLS = new Set(['grep_search', 'view_file_outline', 'view_code_item']);
+const SHELL_READ_CMDS = new Set([
+  'cat', 'type', 'get-content', 'gc', 'head', 'tail', 'less', 'more', 'sed', 'awk',
+  'grep', 'rg', 'select-string', 'sls', 'jq', 'base64', 'xxd', 'strings', 'nl',
+]);
+const SKIP_SEARCH_DIRS = new Set(['.git', 'node_modules', 'vendor', 'dist', 'build', '.next', '.nuxt', 'target', '__pycache__', '.venv']);
 const MAX_UPLOAD_SCAN_BYTES = 1024 * 1024;
 
 function emit(decision, reason) {
@@ -139,6 +146,183 @@ function formatHookFindings(findings, prefix) {
     lines.push(`- ... and ${findings.length - shown.length} additional finding(s).`);
   }
   return `${prefix}\n${lines.join('\n')}`;
+}
+
+/**
+ * Scan up to depth 4 inside a directory for any UNIGNORED sensitive files (`.env`, `license.key`, etc.)
+ * that `grep_search` would otherwise read and expose raw to an LLM/VLM model.
+ */
+function findUnignoredSensitiveDescendant(searchDir, repoRoot, cfg) {
+  const inGit = isGitRepo(repoRoot);
+  const stack = [{ dir: searchDir, depth: 0 }];
+  let checked = 0;
+
+  while (stack.length > 0 && checked < 400) {
+    const { dir, depth } = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (SKIP_SEARCH_DIRS.has(e.name)) continue;
+      checked++;
+      const full = path.join(dir, e.name);
+      const rel = path.relative(repoRoot, full).split(path.sep).join('/');
+      if (isPathIgnoredByHoneytap(rel, cfg.ignorePaths)) continue;
+      if (e.isDirectory()) {
+        if (depth < 4 && !(inGit && isGitIgnored(repoRoot, rel))) {
+          stack.push({ dir: full, depth: depth + 1 });
+        }
+        continue;
+      }
+      const cls = classifySensitiveFile(rel);
+      if (cls.sensitive && !cfg.ignoreRules.has(cls.id)) {
+        const ignored = inGit ? isGitIgnored(repoRoot, rel) : false;
+        const tracked = inGit ? isGitTracked(repoRoot, rel) : false;
+        if (!ignored || tracked) {
+          return { rel, cls };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Inspect an existing regular local file for raw secrets before allowing an unredacted read/search tool.
+ */
+function scanLocalFileForSecrets(absFile, relLabel, cfg) {
+  try {
+    const st = fs.statSync(absFile);
+    if (!st.isFile() || st.size === 0 || st.size > MAX_UPLOAD_SCAN_BYTES) return [];
+    const text = fs.readFileSync(absFile, 'utf8');
+    if (text.includes('\0')) return [];
+    return scanText(text, relLabel, { mode: cfg.mode, ignoreRules: cfg.ignoreRules });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Strip leading POSIX environment variable assignments (`FOO=bar cmd ...`) and resolve
+ * `env [opts] [VAR=VAL...] [cmd ...]`. Returns `{ isBareEnvDump: true }` when `env` is invoked
+ * without a command (which prints all environment variables), or `{ tokens: effectiveTokens }`.
+ */
+function resolveShellCommandTokens(tokens) {
+  let idx = 0;
+  while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) {
+    idx++;
+  }
+  if (idx >= tokens.length) return { isBareEnvDump: false, tokens: [] };
+
+  const cmd = path.basename(tokens[idx].toLowerCase()).replace(/\.exe$/, '');
+  if (cmd === 'env') {
+    let j = idx + 1;
+    while (j < tokens.length) {
+      const t = tokens[j];
+      if (t === '--') {
+        j++;
+        break;
+      }
+      if (t === '-u' || t === '--unset' || t === '-C' || t === '--chdir' || t === '-S' || t === '--split-string') {
+        j += 2;
+        continue;
+      }
+      if (t.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) {
+        j++;
+        continue;
+      }
+      break;
+    }
+    if (j >= tokens.length) {
+      return { isBareEnvDump: true, tokens: tokens.slice(idx) };
+    }
+    return resolveShellCommandTokens(tokens.slice(j));
+  }
+
+  return { isBareEnvDump: false, tokens: tokens.slice(idx) };
+}
+
+/**
+ * Block AI / LLM / VLM read or search tools from directly accessing sensitive secret files
+ * (.env, *.pem, *.key, license.key, *.lic, credentials.json, auth.json, *.tfvars) or
+ * leaking raw tokens via unredacted tools (`grep_search`, `view_code_item`, `view_file_outline`).
+ * Regular source files opened with `read_file`/`view_file` are allowed here and automatically
+ * starred/hashed in `scripts/post-read-redact.mjs` if any tokens appear inside them.
+ */
+function handleReadTool(toolName, payload, args) {
+  const rawTarget = args.Path || args.AbsolutePath || args.SearchPath || args.file_path || args.path || '';
+  if (!rawTarget || typeof rawTarget !== 'string') {
+    return emit('allow');
+  }
+
+  const baseCwd = payload.cwd || payload.workspacePaths?.[0] || process.cwd();
+  const absTarget = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(baseCwd, rawTarget);
+  const repoRoot = findGitRoot(path.dirname(absTarget)) || findGitRoot(baseCwd) || path.resolve(baseCwd);
+  const relPath = path.relative(repoRoot, absTarget).split(path.sep).join('/');
+
+  const cfg = loadProjectConfig(repoRoot);
+  if (cfg.aiReadGuard === false) return emit('allow');
+  if (isPathIgnoredByHoneytap(relPath, cfg.ignorePaths)) return emit('allow');
+
+  const candidates = [relPath];
+  try {
+    if (fs.existsSync(absTarget)) {
+      const realAbs = fs.realpathSync(absTarget);
+      if (realAbs !== absTarget) {
+        candidates.push(path.relative(repoRoot, realAbs).split(path.sep).join('/'));
+      }
+    }
+  } catch {
+    // Ignore unreadable symlink targets
+  }
+
+  for (const candidate of candidates) {
+    const fileCls = classifySensitiveFile(candidate);
+    if (fileCls.sensitive && !cfg.ignoreRules.has(fileCls.id)) {
+      const decision = cfg.mode === 'advisory' ? 'force_ask' : 'deny';
+      return emit(
+        decision,
+        `[HoneyTap AI/LLM Read Shield] Blocked AI read/search access to sensitive file "${candidate}" (${fileCls.id}). ${fileCls.reason} Read ".env.example" or inspect sanitized structure instead.`,
+      );
+    }
+  }
+
+  // Unredacted search/outline tools cannot rewrite stdout via PostToolUse; inspect targets directly in PreToolUse
+  if (UNREDACTED_READ_TOOLS.has(toolName) && fs.existsSync(absTarget)) {
+    let st;
+    try {
+      st = fs.statSync(absTarget);
+    } catch {
+      st = null;
+    }
+    if (st?.isDirectory() && toolName === 'grep_search') {
+      const unignored = findUnignoredSensitiveDescendant(absTarget, repoRoot, cfg);
+      if (unignored) {
+        const decision = cfg.mode === 'advisory' ? 'force_ask' : 'deny';
+        return emit(
+          decision,
+          `[HoneyTap AI/LLM Read Shield] Blocked grep_search on "${relPath || '.'}" because unignored sensitive file "${unignored.rel}" (${unignored.cls.id}) would be searched raw. Run "honeytap protect . --untrack --ai-shield" first.`,
+        );
+      }
+    } else if (st?.isFile()) {
+      const findings = scanLocalFileForSecrets(absTarget, relPath, cfg);
+      if (findings.length > 0) {
+        const decision = cfg.mode === 'advisory' ? 'force_ask' : 'deny';
+        return emit(
+          decision,
+          formatHookFindings(
+            findings,
+            `[HoneyTap AI/LLM Read Shield] Blocked unredacted ${toolName} on "${relPath}" containing raw token(s). Use read_file (auto-redacted by HoneyTap) or run "honeytap sanitize" first:`,
+          ),
+        );
+      }
+    }
+  }
+
+  return emit('allow');
 }
 
 /**
@@ -475,6 +659,76 @@ function handleRunCommand(payload, args) {
       continue;
     }
 
+    // 0. AI/LLM Read Shield for shell commands (handles leading VAR=val assignments, bare `env`, `printenv`, symlinks & raw-token files)
+    const readRepoRoot = findGitRoot(currentDir) || currentDir;
+    const readCfg = loadProjectConfig(readRepoRoot);
+    if (readCfg.aiReadGuard !== false) {
+      const resolvedShell = resolveShellCommandTokens(tokens);
+      const effTokens = resolvedShell.tokens;
+      const effFirstLower = (effTokens[0] || '').toLowerCase();
+      const cmdBase = path.basename(effFirstLower).replace(/\.exe$/, '');
+
+      if (
+        resolvedShell.isBareEnvDump ||
+        cmdBase === 'printenv' ||
+        ((cmdBase === 'get-childitem' || cmdBase === 'gci' || cmdBase === 'dir' || cmdBase === 'ls') &&
+          effTokens.some((t) => /^env:/i.test(t)))
+      ) {
+        const decision = readCfg.mode === 'advisory' ? 'force_ask' : 'deny';
+        return emit(
+          decision,
+          '[HoneyTap AI/LLM Read Shield] Blocked dumping raw environment variables via shell so secrets cannot enter AI/LLM context.',
+        );
+      }
+
+      if (SHELL_READ_CMDS.has(cmdBase)) {
+        for (const tok of effTokens.slice(1)) {
+          if (!tok || tok.startsWith('-')) continue;
+          const absArg = path.isAbsolute(tok) ? path.resolve(tok) : path.resolve(currentDir, tok);
+          const relArg = path.relative(readRepoRoot, absArg).split(path.sep).join('/');
+          if (isPathIgnoredByHoneytap(relArg, readCfg.ignorePaths)) continue;
+
+          const argCandidates = [tok];
+          try {
+            if (fs.existsSync(absArg)) {
+              const realAbs = fs.realpathSync(absArg);
+              if (realAbs !== absArg) {
+                argCandidates.push(path.relative(readRepoRoot, realAbs).split(path.sep).join('/'));
+              }
+            }
+          } catch {
+            // Ignore unreadable symlink targets
+          }
+
+          for (const cand of argCandidates) {
+            const cls = classifySensitiveFile(cand);
+            if (cls.sensitive && !readCfg.ignoreRules.has(cls.id)) {
+              const decision = readCfg.mode === 'advisory' ? 'force_ask' : 'deny';
+              return emit(
+                decision,
+                `[HoneyTap AI/LLM Read Shield] Blocked shell read ("${effTokens[0]} ${tok}") targeting sensitive file "${cand}" (${cls.id}) so raw secrets stay inaccessible to AI/LLM models.`,
+              );
+            }
+          }
+
+          // Also block unredacted shell reads of regular files containing raw secrets (e.g. `cat database/seeders/AdminSeeder.php`)
+          if (fs.existsSync(absArg)) {
+            const fileFindings = scanLocalFileForSecrets(absArg, relArg, readCfg);
+            if (fileFindings.length > 0) {
+              const decision = readCfg.mode === 'advisory' ? 'force_ask' : 'deny';
+              return emit(
+                decision,
+                formatHookFindings(
+                  fileFindings,
+                  `[HoneyTap AI/LLM Read Shield] Blocked unredacted shell read ("${effTokens[0]} ${tok}") containing raw token(s). Use read_file (auto-redacted by HoneyTap) or run "honeytap sanitize" first:`,
+                ),
+              );
+            }
+          }
+        }
+      }
+    }
+
     // 1. Inspect `gh release upload` / `gh gist create` filenames AND file contents
     const ghUpload = inspectGhUploadSegment(tokens, currentDir);
     if (ghUpload) {
@@ -595,6 +849,9 @@ function main() {
 
   if (toolName === 'run_command') {
     return handleRunCommand(payload, args);
+  }
+  if (READ_TOOLS.has(toolName)) {
+    return handleReadTool(toolName, payload, args);
   }
   return handleWriteTool(toolName, payload, args);
 }

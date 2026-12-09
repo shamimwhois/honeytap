@@ -1,7 +1,7 @@
 {
   "name": "honeytap",
-  "version": "1.0.0",
-  "description": "HoneyTap — Zero-Leak Secret Shield, Auto-.gitignore, Live PreToolUse Guard, Native Git Hooks & Multi-IDE Agent Skills Package preventing API keys, license keys, and credentials from ever being pushed to GitHub.",
+  "version": "2.0.0",
+  "description": "HoneyTap — 6-Layer Zero-Leak Secret Shield, Auto-Star/SHA-256 Git Scrubber, Live AI/LLM/VLM Read Redaction, Auto-.gitignore, Native Git Hooks & Multi-IDE Agent Skills Package.",
   "type": "module",
   "license": "MIT",
   "author": {
@@ -20,6 +20,8 @@
   "exports": {
     ".": "./index.js",
     "./scanner": "./lib/scanner.mjs",
+    "./sanitizer": "./lib/sanitizer.mjs",
+    "./ai-shield": "./lib/ai-shield.mjs",
     "./gitignore": "./lib/gitignore.mjs",
     "./rules": "./lib/rules.mjs",
     "./catalog": "./skills-catalog.json"
@@ -57,7 +59,9 @@
   "scripts": {
     "validate": "node scripts/validate-plugin.mjs",
     "scan": "node bin/honeytap.mjs scan . --working-tree --fail-on-block",
-    "protect": "node bin/honeytap.mjs protect . --untrack --git-hooks",
+    "sanitize": "node bin/honeytap.mjs sanitize . --style star",
+    "ai-shield": "node bin/honeytap.mjs ai-shield .",
+    "protect": "node bin/honeytap.mjs protect . --untrack --git-hooks --auto-scrub --ai-shield",
     "list-skills": "node bin/honeytap.mjs list"
   },
   "engines": {
@@ -81,6 +85,9 @@
     "codex",
     "antigravity",
     "github-copilot",
-    "sarif"
+    "sarif",
+    "llm-security",
+    "redaction",
+    "laravel"
   ]
 }

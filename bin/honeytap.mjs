@@ -5,11 +5,13 @@
  * Zero external dependencies (Node 22+ ESM).
  *
  * Commands:
- *   honeytap protect [dir]         Auto-harden .gitignore (+ optional --untrack & --git-hooks)
+ *   honeytap protect [dir]         Auto-harden .gitignore (+ --untrack, --git-hooks, --auto-scrub, --ai-shield)
  *   honeytap ignore <patterns...>  Add sensitive files/patterns to HoneyTap .gitignore block (+ --untrack)
  *   honeytap scan [dir]            Scan working-tree / staged / unpushed / history (text | json | sarif)
- *   honeytap install-hooks [dir]   Install native Git pre-commit & pre-push hooks
- *   honeytap uninstall-hooks [dir] Remove HoneyTap Git hook blocks cleanly
+ *   honeytap sanitize [dir|file]   Auto-star (****) or SHA-256 hash (ht_sha256:...) tokens in ANY file
+ *   honeytap ai-shield [dir]       Generate .cursorignore, .aiignore & .geminiignore AI/LLM read shields
+ *   honeytap install-hooks [dir]   Install native Git pre-commit & pre-push hooks (+ optional --auto-scrub)
+ *   honeytap uninstall-hooks [dir] Remove HoneyTap Git hook blocks & clean filter cleanly
  *   honeytap init-ci [dir]         Generate SHA-pinned GitHub Actions secret scanning workflow
  *   honeytap install-ide [opts]    Install HoneyTap skills/rules/agents into Cursor, OpenCode, Claude, Codex, etc.
  */
@@ -20,10 +22,19 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { installGitHooks, uninstallGitHooks } from '../lib/git-hooks.mjs';
+import { syncAiIgnoreShield } from '../lib/ai-shield.mjs';
+import {
+  installGitCleanFilter,
+  installGitHooks,
+  uninstallGitCleanFilter,
+  uninstallGitHooks,
+} from '../lib/git-hooks.mjs';
 import { protectRepository } from '../lib/gitignore.mjs';
+import { sanitizeRepository, sanitizeText } from '../lib/sanitizer.mjs';
 import {
   formatReport,
+  isPathIgnoredByHoneytap,
+  loadProjectConfig,
   scanHistory,
   scanStaged,
   scanUnpushed,
@@ -118,22 +129,29 @@ function expandHome(rawPath, homeDir) {
 
 function printHelp(version) {
   console.log(`
-HoneyTap v${version} — Zero-Leak Secret Shield, Auto-.gitignore & Multi-IDE Push Protection
+HoneyTap v${version} — Zero-Leak Secret Shield, Auto-Star/Hash Scrubber & AI/LLM Read Guard
 
 USAGE:
   honeytap <command> [options]
 
 SECURITY COMMANDS:
   protect [dir]            Auto-harden .gitignore with HoneyTap Secret Shield
-                           Flags: --untrack (safe git rm --cached), --git-hooks, --ignore <p1,p2>, --dry-run, --json
+                           Flags: --untrack (safe git rm --cached), --git-hooks, --auto-scrub,
+                                  --style star|hash, --ai-shield, --ignore <p1,p2>, --dry-run, --json
   ignore <p1> [p2...]      Add custom sensitive file(s)/pattern(s) to .gitignore shield
                            Flags: --target <dir>, --untrack, --dry-run, --json
-  scan [dir]               Scan for leaked API keys, license keys, credentials & sensitive files
+  scan [dir]               Scan for leaked API keys, traditional tokens, Laravel seeder/factory secrets & files
                            Flags: --working-tree (default) | --staged | --unpushed | --history
                                   --max-commits <n>, --format text|json|sarif, --mode balanced|strict|advisory
                                   --fail-on-block, --fail-on-any
-  install-hooks [dir]      Install cross-platform Git pre-commit & pre-push hooks (--dry-run, --json)
-  uninstall-hooks [dir]    Remove HoneyTap blocks from Git hooks (--dry-run, --json)
+  sanitize [dir|file]      Auto-star (****************) or SHA-256 hash (ht_sha256:...) tokens in ANY file
+                           (Alias: scrub)
+                           Flags: --style star|hash, --write (default is dry-run), --include-sensitive-files,
+                                  --target <dir>, --json
+  ai-shield [dir]          Manage .cursorignore, .aiignore & .geminiignore to hide secret files from LLMs/VLMs
+                           Flags: --ignore <p1,p2>, --remove, --dry-run, --json
+  install-hooks [dir]      Install Git pre-commit & pre-push hooks (+ optional --auto-scrub --style star|hash)
+  uninstall-hooks [dir]    Remove HoneyTap Git hook blocks & clean filter cleanly (--dry-run, --json)
   init-ci [dir]            Drop SHA-pinned .github/workflows/honeytap-secret-scan.yml (--dry-run, --json)
 
 MULTI-IDE PACKAGING COMMANDS:
@@ -143,10 +161,12 @@ MULTI-IDE PACKAGING COMMANDS:
   list                     List all bundled HoneyTap skills & supported AI editors/agents (--json)
 
 EXAMPLES:
-  honeytap protect . --untrack --git-hooks
+  honeytap protect . --untrack --git-hooks --auto-scrub --style hash --ai-shield
+  honeytap sanitize database/seeders --style star --write
+  honeytap sanitize . --style hash --write
+  honeytap ai-shield .
   honeytap ignore secrets/stripe.json "*.lic" --untrack
   honeytap scan --staged --fail-on-block
-  honeytap scan --working-tree --format sarif > honeytap.sarif
   honeytap init-ci .
   honeytap install-ide --all -a cursor,opencode,claude-code -y
 `);
@@ -160,10 +180,32 @@ function parseValueFlag(argv, i, flagName) {
   return next;
 }
 
+function parseStyleValue(raw) {
+  const normalized = String(raw || '').toLowerCase();
+  if (normalized !== 'star' && normalized !== 'hash') {
+    throw new Error(`Invalid --style "${raw}". Expected "star" or "hash".`);
+  }
+  return normalized;
+}
+
+function findNearestGitRoot(startDir) {
+  let current = path.resolve(startDir);
+  for (let depth = 0; depth < 20; depth++) {
+    if (fs.existsSync(path.join(current, '.git'))) return current;
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
+
 function cmdProtect(argv) {
   let targetDir = process.cwd();
   let untrack = false;
   let gitHooks = false;
+  let autoScrub = false;
+  let aiShield = false;
+  let style = 'star';
   let dryRun = false;
   let asJson = false;
   const extraPatterns = [];
@@ -172,7 +214,12 @@ function cmdProtect(argv) {
     const arg = argv[i];
     if (arg === '--untrack') untrack = true;
     else if (arg === '--git-hooks' || arg === '--hooks') gitHooks = true;
-    else if (arg === '--dry-run') dryRun = true;
+    else if (arg === '--auto-scrub' || arg === '--clean-filter') autoScrub = true;
+    else if (arg === '--ai-shield') aiShield = true;
+    else if (arg === '--style') {
+      style = parseStyleValue(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '--dry-run') dryRun = true;
     else if (arg === '--json') asJson = true;
     else if (arg === '-t' || arg === '--target') {
       targetDir = path.resolve(parseValueFlag(argv, i, arg));
@@ -192,8 +239,23 @@ function cmdProtect(argv) {
   if (gitHooks) {
     hooksResult = installGitHooks(targetDir, CLI_PATH, { dryRun });
   }
+  let cleanFilterResult = null;
+  if (autoScrub) {
+    cleanFilterResult = installGitCleanFilter(targetDir, CLI_PATH, { style, dryRun });
+  }
+  let aiShieldResult = null;
+  if (aiShield) {
+    aiShieldResult = syncAiIgnoreShield(targetDir, { extraPatterns, dryRun });
+  }
 
-  const result = { command: 'protect', targetDir, shield, gitHooks: hooksResult };
+  const result = {
+    command: 'protect',
+    targetDir,
+    shield,
+    gitHooks: hooksResult,
+    cleanFilter: cleanFilterResult,
+    aiShield: aiShieldResult,
+  };
   if (asJson) {
     console.log(JSON.stringify(result, null, 2));
     return;
@@ -214,6 +276,14 @@ function cmdProtect(argv) {
   if (hooksResult) {
     for (const r of hooksResult.results) {
       console.log(`  Git Hook   : ${r.action} -> ${r.path}`);
+    }
+  }
+  if (cleanFilterResult) {
+    console.log(`  Auto-Scrub : ${cleanFilterResult.action} (style=${cleanFilterResult.style}) -> ${cleanFilterResult.attributesPath}`);
+  }
+  if (aiShieldResult) {
+    for (const r of aiShieldResult.results) {
+      console.log(`  AI Shield  : ${r.action} -> ${r.path}`);
     }
   }
 }
@@ -307,16 +377,171 @@ function cmdScan(argv) {
   }
 }
 
+function cmdSanitize(argv) {
+  let targetArg = null;
+  let explicitRoot = null;
+  let style = undefined;
+  let write = false;
+  let includeSensitiveFiles = false;
+  let asJson = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--write' || arg === '-w') write = true;
+    else if (arg === '--dry-run') write = false;
+    else if (arg === '--include-sensitive-files') includeSensitiveFiles = true;
+    else if (arg === '--json') asJson = true;
+    else if (arg === '--style') {
+      style = parseStyleValue(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '-t' || arg === '--target') {
+      explicitRoot = path.resolve(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (!arg.startsWith('-')) {
+      targetArg = path.resolve(arg);
+    } else {
+      throw new Error(`Unknown flag for sanitize: ${arg}`);
+    }
+  }
+
+  let repoRoot = explicitRoot || process.cwd();
+  let targetPath = undefined;
+  if (targetArg) {
+    if (fs.existsSync(targetArg) && fs.lstatSync(targetArg).isFile()) {
+      repoRoot = explicitRoot || findNearestGitRoot(path.dirname(targetArg)) || path.dirname(targetArg);
+      targetPath = targetArg;
+    } else {
+      repoRoot = explicitRoot || findNearestGitRoot(targetArg) || targetArg;
+      if (repoRoot !== targetArg) targetPath = targetArg;
+    }
+  }
+
+  const report = sanitizeRepository(repoRoot, {
+    style,
+    write,
+    includeSensitiveFiles,
+    targetPath,
+  });
+
+  if (asJson) {
+    console.log(JSON.stringify(report, null, 2));
+    return;
+  }
+
+  console.log(
+    `${write ? '' : '[DRY RUN] '}[HoneyTap v${report.version}] Sanitized ${report.filesModified}/${report.filesScanned} file(s) (${report.totalReplacements} token(s), style=${report.style}) in ${report.target}`,
+  );
+  for (const f of report.files) {
+    console.log(`  - ${f.file}: ${f.replacements} token(s) [${f.rules.join(', ')}] -> ${f.action}`);
+  }
+  if (!write && report.totalReplacements > 0) {
+    console.log('  Re-run with --write to scrub tokens in place (or enable automatic commit-time scrubbing with "honeytap protect . --auto-scrub").');
+  }
+}
+
+function cmdFilterClean(argv) {
+  let style = 'star';
+  let filePath = '<stdin>';
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--style') {
+      style = parseStyleValue(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '--path') {
+      filePath = parseValueFlag(argv, i, arg);
+      i++;
+    }
+  }
+
+  const rawBuf = fs.readFileSync(0);
+  // Preserve empty and binary files byte-for-byte
+  if (rawBuf.length === 0 || rawBuf.includes(0)) {
+    process.stdout.write(rawBuf);
+    return;
+  }
+
+  const repoRoot = findNearestGitRoot(process.cwd()) || process.cwd();
+  const cfg = loadProjectConfig(repoRoot);
+  const relPath = filePath.split(path.sep).join('/');
+  if (relPath !== '<stdin>' && isPathIgnoredByHoneytap(relPath, cfg.ignorePaths)) {
+    process.stdout.write(rawBuf);
+    return;
+  }
+
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(rawBuf);
+  } catch {
+    // Non-UTF-8 / legacy-encoded file: pass original bytes through unchanged without U+FFFD corruption
+    process.stdout.write(rawBuf);
+    process.stderr.write(`[HoneyTap Auto-Scrub] Skipped non-UTF-8 file "${relPath}" unchanged to preserve raw bytes.\n`);
+    return;
+  }
+
+  const result = sanitizeText(text, relPath, { style, ignoreRules: cfg.ignoreRules });
+  if (!result.changed) {
+    process.stdout.write(rawBuf);
+    return;
+  }
+
+  process.stdout.write(result.sanitized, 'utf8');
+  const rules = [...new Set(result.replacements.map((r) => r.ruleId))].join(', ');
+  process.stderr.write(`[HoneyTap Auto-Scrub] Redacted ${result.count} secret/token(s) in "${relPath}" using style="${style}" (${rules}).\n`);
+}
+
+function cmdAiShield(argv) {
+  let targetDir = process.cwd();
+  let dryRun = false;
+  let remove = false;
+  let asJson = false;
+  const extraPatterns = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--dry-run') dryRun = true;
+    else if (arg === '--remove' || arg === '--uninstall') remove = true;
+    else if (arg === '--json') asJson = true;
+    else if (arg === '-t' || arg === '--target') {
+      targetDir = path.resolve(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '--ignore') {
+      extraPatterns.push(...parseValueFlag(argv, i, arg).split(',').map((s) => s.trim()).filter(Boolean));
+      i++;
+    } else if (!arg.startsWith('-')) {
+      targetDir = path.resolve(arg);
+    } else {
+      throw new Error(`Unknown flag for ai-shield: ${arg}`);
+    }
+  }
+
+  const res = syncAiIgnoreShield(targetDir, { extraPatterns, dryRun, remove });
+  if (asJson) {
+    console.log(JSON.stringify({ command: 'ai-shield', ...res }, null, 2));
+    return;
+  }
+  console.log(`${dryRun ? '[DRY RUN] ' : ''}[HoneyTap] AI/LLM/VLM ignore shield (${remove ? 'remove' : 'sync'}) in ${res.target}:`);
+  for (const r of res.results) {
+    console.log(`  - ${r.action}: ${r.path}`);
+  }
+}
+
 function cmdHooks(argv, uninstall) {
   let targetDir = process.cwd();
   let dryRun = false;
   let asJson = false;
+  let autoScrub = false;
+  let style = 'star';
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--dry-run') dryRun = true;
     else if (arg === '--json') asJson = true;
-    else if (arg === '-t' || arg === '--target') {
+    else if (arg === '--auto-scrub' || arg === '--clean-filter') autoScrub = true;
+    else if (arg === '--style') {
+      style = parseStyleValue(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '-t' || arg === '--target') {
       targetDir = path.resolve(parseValueFlag(argv, i, arg));
       i++;
     } else if (!arg.startsWith('-')) {
@@ -327,13 +552,23 @@ function cmdHooks(argv, uninstall) {
   }
 
   const res = uninstall ? uninstallGitHooks(targetDir, { dryRun }) : installGitHooks(targetDir, CLI_PATH, { dryRun });
+  let cleanFilter = null;
+  if (uninstall) {
+    cleanFilter = uninstallGitCleanFilter(targetDir, { dryRun });
+  } else if (autoScrub) {
+    cleanFilter = installGitCleanFilter(targetDir, CLI_PATH, { style, dryRun });
+  }
+
   if (asJson) {
-    console.log(JSON.stringify(res, null, 2));
+    console.log(JSON.stringify({ ...res, cleanFilter }, null, 2));
     return;
   }
   console.log(`${dryRun ? '[DRY RUN] ' : ''}[HoneyTap] Git hooks (${uninstall ? 'uninstall' : 'install'}) in ${res.hooksDir}:`);
   for (const r of res.results) {
     console.log(`  - ${r.action}: ${r.path}`);
+  }
+  if (cleanFilter) {
+    console.log(`  - clean-filter (${cleanFilter.action}): ${cleanFilter.attributesPath}`);
   }
 }
 
@@ -611,7 +846,7 @@ async function cmdInstallIde(argv, catalog) {
           '',
           '## HoneyTap Zero-Leak Secret Shield Rules',
           '',
-          'Enforce the 12 Zero-Leak Guardrails in `.agents/rules/honeytap-rules.md`: never commit API keys, license keys, private keys, or `.env` files; keep sensitive files ignored via `.gitignore` and validate before pushing.',
+          'Enforce the 15 Zero-Leak Guardrails in `.agents/rules/honeytap-rules.md`: never commit API keys, traditional tokens, license keys, Laravel seeder/factory secrets, or `.env` files; auto-star/SHA-256 hash tokens before commit/push and keep secret files hidden from LLM/VLM tools.',
           '',
           ...selectedSkills.map((s) => `- \`${s.slug}\` (\`${agent.projectSkillsDir}/${s.slug}/SKILL.md\`)`),
           '',
@@ -678,6 +913,9 @@ async function main() {
   if (cmd === 'protect') cmdProtect(rest);
   else if (cmd === 'ignore') cmdIgnore(rest);
   else if (cmd === 'scan') cmdScan(rest);
+  else if (cmd === 'sanitize' || cmd === 'scrub') cmdSanitize(rest);
+  else if (cmd === 'filter-clean') cmdFilterClean(rest);
+  else if (cmd === 'ai-shield') cmdAiShield(rest);
   else if (cmd === 'install-hooks') cmdHooks(rest, false);
   else if (cmd === 'uninstall-hooks') cmdHooks(rest, true);
   else if (cmd === 'init-ci') cmdInitCi(rest);

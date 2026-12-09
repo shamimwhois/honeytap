@@ -4,7 +4,7 @@ description: "Configure local Git pre-commit and pre-push secret-blocking hooks,
 license: MIT
 metadata:
   author: shamimwhois
-  version: "1.0.0"
+  version: "2.0.0"
   category: hooks-and-ci
 ---
 
