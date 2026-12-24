@@ -6,6 +6,67 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [2.3.0] - 2026-12-24
+
+### Added
+- **Multi-Scope Permission Control Center (`once` · `conversation` · `permanent`) with 12 Disabled-by-Default Opt-In Permissions (`lib/permissions.mjs`, `bin/honeytap.mjs`)**:
+  - Introduced the canonical **12-Capability Permission Catalog** across 3 categories (`read`: `env-read-redacted`, `env-read-keys`, `env-read-raw`, `shell-read-sensitive`; `write`: `auto-scrub-write`, `write-unignored-sensitive`, `interactive-prompts`, `hash-style-redaction`; `github`: `gh-post-task-prompt`, `gh-auto-ship`, `gh-auto-pr-review`, `gh-auto-version-release`).
+  - **All 12 opt-in permissions start `DISABLED` by default**: users inspect the full matrix via `honeytap permit list` (or `honeytap permissions` in chat) and explicitly enable whichever permissions they want anytime using `honeytap permit enable <ids|read|write|github|all> --once|--conversation|--permanent` or interactive `honeytap permit select`.
+  - **Standardized 1 / 2 / 3 / 4 Permission Prompt Choices & Automatic `pendingPrompt` Resolution**:
+    - Option #1 **`Yes, allow this time`** (`once`): always #1 default prompt choice; auto-consumes after 1 execution.
+    - Option #2 **`Yes, and always allow for this conversation`** (`conversation`): starts `DISABLED` by default; selectable in every prompt to enable Conversation Auto for the current `conversationId` with TTL.
+    - Option #3 **`Yes, and always allow`** (`permanent`): starts `DISABLED` by default; selectable in every prompt to persist across all conversations in owner-only `$PLUGIN_DATA/permanent-permissions.json` (`0o600`), overrideable per-conversation or reset with `honeytap permit reset --permanent`.
+    - Option #4 **`No, deny / skip`**: declines cleanly without enabling any permission.
+  - Replying directly with `"Yes, allow this time"`, `"Yes, and always allow for this conversation"`, or `"Yes, and always allow"` automatically resolves the pending prompt in `PreInvocation`!
+  - Standardized 100% of documentation, chat directives, CLI help, skills, rules, and automated tests to strict **English** (enforced in `scripts/validate-plugin.mjs`).
+
+---
+
+## [2.2.0] - 2026-12-24
+
+### Added
+- **Post-Task GitHub Automation Permission Hook (`Stop` Event — `hooks.json` + `scripts/post-task-github-prompt.mjs`)**:
+  - Automatically detects real Git modifications after a completed task (staying silent on pure Q&A turns via baseline Git snapshot fingerprinting and preventing loops via `continuationActive` + `ghLastPromptedFingerprint`).
+  - Supports multi-scope GitHub automation modes (`ask`, `yes`, `auto`, `no`/`off`), controllable via English chat directives in `PreInvocation` (`honeytap gh auto`, `honeytap gh yes`, `honeytap gh no`, `honeytap enable gh-post-task-prompt --permanent`) or CLI (`honeytap gh mode <ask|yes|auto|no>`).
+  - Enforces HoneyTap's Immutable Secret Floor even under auto mode — blocking pushes whenever live secrets or tracked sensitive files exist.
+- **Full Secret-Safe GitHub Automation Engine & CLI (`lib/github-automation.mjs` + `honeytap gh <subcommand>`)**:
+  - `status` / `preflight`: branch, dirty/ahead/behind, sanitized remote URL, SemVer, `gh` auth & HoneyTap secret status.
+  - `sync`: safe `git fetch --prune` + `git pull --rebase --autostash` with conflict detection.
+  - `review`: aggregates HoneyTap 65-detector scan, merge-conflict (`<<<<<<<`) & large-file hygiene checks, and active PR review comments / failing CI checks for a closed-loop **Review → Auto-Fix → Verify → Ship** workflow.
+  - `ship`: secret-safe working-tree scan → optional `--auto-scrub` → safe staging → Conventional Commit → optional `--pull` rebase → unpushed secret scan → `git push -u origin <branch>`.
+  - `version`: synchronized SemVer bump (`patch|minor|major|X.Y.Z`) across `package.json`, `plugin.json`, `skills-catalog.json`, IDE manifests & `composer.json`, plus Keep-a-Changelog updates and annotated `vX.Y.Z` Git tags.
+  - Complete `gh` CLI wrappers with zero shell interpolation (`execFileSync` arrays) and secret preflight gates: `pr` (`list|view|create|checks|merge|comment|ready`), `release` (`list|view|create`), `issues` (`list|view|create|close|comment`), `ci` (`status|watch|logs|rerun|workflows`), `repo` (`view|security`), and `branch` (`list|create|switch|clean`).
+- **New Skill #8, Agent #3 & 20 Always-On Guardrails**:
+  - Added Skill #8 [`honeytap-github-automation`](skills/honeytap-github-automation/SKILL.md) (8 total skills across all IDE manifests & `skills-catalog.json`).
+  - Added Subagent #3 [`honeytap-github-autopilot`](agents/honeytap-github-autopilot.md) (3 total agents).
+  - Expanded [`rules/AGENTS.md`](rules/AGENTS.md) from 18 → **20 Always-On Guardrails** and added `githubAutomation` configuration block in `.honeytap.json`.
+
+---
+
+## [2.1.0] - 2026-12-24
+
+### Added
+- **Automatic Per-Conversation Permission Engine (`lib/permissions.mjs`, `scripts/pre-invocation-guard.mjs`, Skill #7 `honeytap-conversation-permissions`)**:
+  - Enabled by default (`"conversationPermission": true` in `.honeytap.json`): lets users grant, customize, or lock scoped HoneyTap permissions directly inside any conversation via English chat directives (`honeytap ...`) or `honeytap permit ...` with automatic TTL expiry (default `60m`, capped at `24h`) and zero tracked repo file modifications.
+  - Stored strictly outside Git repositories (`$PLUGIN_DATA` / `HONEYTAP_STATE_DIR` / `~/.honeytap/state`) with owner-only `0o700`/`0o600` permissions and SHA-256 hashed conversation IDs; strictly isolated per conversation with automatic workspace-to-conversation binding.
+  - Supports `read-redacted` (safe `.env` reading where non-secret topology keys stay visible while all secret/unknown values are starred or SHA-256 hashed via `sanitizeEnvText`), `read-keys` (key names only), `read-raw` (explicit short-TTL raw read), `write`/`edit`, `rule`, `path`, `shell-read`, dynamic modes (`interactive`, `auto-scrub`, `balanced`, `strict`, `advisory`), dynamic `style` (`star`/`hash`), and instant `lock`/`reset`.
+  - **Live `PreToolUse` Auto-Scrub on Write (`autoScrubOnWrite`)**: When enabled in `.honeytap.json` or via `honeytap auto-scrub on [star|hash]`, automatically stars or SHA-256 hashes detected secrets inside `write_file`/`edit_file` payloads using Antigravity's native `overwrite` hook contract.
+  - **New CLI Subcommands**: `honeytap permit <status|mode|style|auto-scrub|allow|revoke|lock>` and `honeytap audit-log [--limit <n>] [--conversation <id>] [--clear] [--json]`.
+  - **Redacted Local Security Audit Trail (`audit.jsonl`)**: Logs permission grants, revocations, hook blocks, exfiltration attempts, prompt leak warnings, and live redactions without ever recording raw secret values.
+- **Live `PreInvocation` Prompt Secret Leak Shield (`hooks.json` + `scripts/pre-invocation-guard.mjs`)**:
+  - Scans `lastUserInput` before the model runs; if a high-confidence live secret is accidentally pasted in chat, injects a redacted warning `systemMessage` instructing the model never to echo, log, or commit the secret and reminding the user to rotate it.
+- **Expanded Detection Coverage (55 → 65 Secret Detectors & 8 → 10 Sensitive File Rules in `lib/rules.mjs`)**:
+  - Added 10 modern cloud, AI, database, observability, auth, and Web3 detectors (`HT-AI-008`, `HT-AI-009`, `HT-CLOUD-011`–`013`, `HT-COMMS-007`–`008`, `HT-GIT-004`, `HT-AUTH-003`, `HT-CRYPTO-002`): Gemini/Mistral/DeepSeek/Cohere/Together/Fireworks/Voyage, ElevenLabs/Fal.ai/Deepgram/Cartesia, Vercel/Netlify, Fly.io/Render/PlanetScale, Neon/Upstash/Turso, Brevo/Mailgun/Postmark, Sentry/Grafana, Doppler/Atlassian, Clerk/Auth0/NextAuth/Supabase Service Role, and Web3 wallet private keys / BIP-39 mnemonics.
+  - Added 2 sensitive file rules (`HT-FILE-009` `.git-credentials`/`.docker/config.json`/`.gh_token`/`id_ed25519_sk` and `HT-FILE-010` `AuthKey_*.p8`/`*.mobileprovision`/`upload-keystore.jks`/`key.properties`) and synchronized `.gitignore` + AI ignore blocks.
+- **Expanded Guardrails & Skills**: Added Skill #7 [`honeytap-conversation-permissions`](skills/honeytap-conversation-permissions/SKILL.md) and expanded [`rules/AGENTS.md`](rules/AGENTS.md) from 15 → **18 Always-On Guardrails**.
+
+### Hardened
+- **Network Exfiltration Shield (Immutable Security Floor in `scripts/pre-tool-guard.mjs`)**: Hard-blocks `curl -d @.env`, `curl -F file=@id_rsa`, `curl -H "Authorization: Bearer <live-secret>"`, `Invoke-RestMethod -InFile .env`, `wget --post-file`, and `scp`/`rsync` uploading sensitive files or live credentials — even when conversation permissions are active.
+- **Inline Interpreter, Redirection & Env-Echo Bypass Immunity**: Blocks `node -e`, `python -c`, `php -r`, `pwsh -c`, `bash -c` reading sensitive files or dumping `process.env`/`os.environ`/`$_ENV`/`GetEnvironmentVariables`, blocks `< .env` input redirections, `$(cat .env)` command substitutions, and `echo $STRIPE_SECRET` / `Write-Output $env:APP_KEY`.
+- **Git Security Tamper & `--no-verify` Immunity**: Hard-blocks `git -c core.hooksPath=...` and `git -c filter.honeytap.*=...` config overrides and enforces full staged/unpushed scanning even when `--no-verify` is passed.
+
+---
+
 ## [2.0.0] - 2026-12-09
 
 ### Added
@@ -58,5 +119,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+[2.3.0]: https://github.com/shamimwhois/honeytap/compare/v2.2.0...v2.3.0
+[2.2.0]: https://github.com/shamimwhois/honeytap/compare/v2.1.0...v2.2.0
+[2.1.0]: https://github.com/shamimwhois/honeytap/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/shamimwhois/honeytap/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/shamimwhois/honeytap/releases/tag/v1.0.0

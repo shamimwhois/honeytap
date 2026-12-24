@@ -4,7 +4,7 @@ description: "Auto-star (****************) or SHA-256 auto-hash (ht_sha256:...) 
 license: MIT
 metadata:
   author: shamimwhois
-  version: "2.0.0"
+  version: "2.3.0"
   category: ai-read-and-scrub
 ---
 
@@ -54,6 +54,8 @@ node ~/.gemini/config/plugins/honeytap/bin/honeytap.mjs sanitize . --style hash 
   "mode": "balanced",
   "sanitizeStyle": "hash",
   "aiReadGuard": true,
+  "conversationPermission": true,
+  "autoScrubOnWrite": false,
   "ignorePaths": ["tests/fixtures/synthetic/*"],
   "ignoreRules": []
 }

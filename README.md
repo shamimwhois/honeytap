@@ -1,25 +1,29 @@
 <p align="center">
-  <img src="assets/banner.png" alt="HoneyTap Zero-Leak Secret Shield, Auto-Star/SHA-256 Scrubber &amp; LLM/VLM Read Guard Overview (v2.0.0)" width="100%" />
+  <img src="assets/banner.png" alt="HoneyTap Zero-Leak Secret Shield, Multi-Scope Permission Control Center &amp; Full GitHub Automation Overview (v2.3.0)" width="100%" />
 </p>
 
-<h1 align="center">HoneyTap — Zero-Leak Secret Shield</h1>
+<h1 align="center">HoneyTap — Secret Shield &amp; GitHub Autopilot</h1>
 
 <p align="center">
   <a href="https://github.com/shamimwhois/honeytap"><img src="https://img.shields.io/badge/GitHub-shamimwhois%2Fhoneytap-181717?style=flat&logo=github" alt="GitHub Repository" /></a>
-  <a href="https://github.com/shamimwhois/honeytap/actions/workflows/ci.yml"><img src="https://github.com/shamimwhois/honeytap/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
-  <a href="https://github.com/shamimwhois/honeytap/releases/latest"><img src="https://img.shields.io/badge/version-2.0.0-F59E0B.svg" alt="Version 2.0.0" /></a>
+  <a href="https://github.com/shamimwhois/honeytap/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Passing-10B981" alt="CI Status" /></a>
+  <a href="https://github.com/shamimwhois/honeytap/releases/latest"><img src="https://img.shields.io/badge/version-2.3.0-F59E0B.svg" alt="Version 2.3.0" /></a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/Node.js-22%2B%20Zero%20Deps-10B981?logo=nodedotjs&logoColor=white" alt="Zero Dependencies Node 22+" /></a>
   <a href="#multi-ide-installation"><img src="https://img.shields.io/badge/npx%20skills%20add-79%2B%20AI%20IDEs-0A0A0A?logo=vercel&logoColor=white" alt="npx skills add 79+ IDEs" /></a>
+  <a href="#github-automation"><img src="https://img.shields.io/badge/GitHub%20Automation-Opt--In%20Autopilot-2563EB" alt="GitHub Automation" /></a>
+  <a href="#conversation-permissions"><img src="https://img.shields.io/badge/Permissions-Once%20%7C%20Conversation%20%7C%20Permanent-8B5CF6" alt="Multi-Scope Permissions" /></a>
   <a href="#the-6-defense-layers"><img src="https://img.shields.io/badge/AI%20Shield-LLM%20%26%20VLM%20Protected-06B6D4" alt="LLM and VLM Read Shield" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22C55E" alt="MIT License" /></a>
 </p>
 
 <p align="center">
-  A zero-dependency, <strong>6-layer</strong> security plugin &amp; universal multi-IDE skill pack ensuring <strong>API keys</strong>, <strong>traditional tokens</strong>, <strong>Laravel seeder/factory credentials</strong>, <strong>commercial license keys</strong>, <strong>private keys</strong>, and <strong><code>.env</code> secrets</strong> are automatically ignored by GitHub, <strong>auto-starred (<code>****************</code>) or SHA-256 auto-hashed (<code>ht_sha256:...</code>)</strong> when staged via Git Clean Filter, and <strong>shielded from raw LLM or VLM AI model reads</strong>.
+  A zero-dependency, <strong>6-layer</strong> security plugin + <strong>Multi-Scope Permission Control Center</strong> (<strong>Once</strong> · <strong>Conversation Auto</strong> · <strong>Permanent</strong> — <strong>12 opt-in permissions all <code>DISABLED</code> by default</strong>) + <strong>Full Secret-Safe GitHub Automation</strong> CLI (<strong>Review → Auto-Fix → Verify → Pull → Commit → Push → PR → CI Watch → SemVer → Release</strong>), <strong>65 secret detectors</strong>, and <strong>Auto-Star / SHA-256 scrubbing</strong>.
 </p>
 
 <p align="center">
   <a href="#the-6-defense-layers">6 Defense Layers</a> ·
+  <a href="#github-automation">GitHub Automation</a> ·
+  <a href="#conversation-permissions">Conversation Permissions</a> ·
   <a href="#auto-star--sha-256-hash-in-any-file">Auto-Star &amp; Hash</a> ·
   <a href="#llm--vlm-read-shield">LLM / VLM Shield</a> ·
   <a href="#quick-start">Quick Start</a> ·
@@ -34,26 +38,79 @@
 
 ## The 6 Defense Layers
 
-`.gitignore` alone cannot stop traditional tokens hardcoded inside a Laravel seeder (`database/seeders/*`), factory (`database/factories/*`), migration, SQL seed, or config — nor can it stop an LLM or VLM coding assistant from reading `.env` or ingesting raw tokens into its context window. **HoneyTap v2.0.0** locks down every boundary with **6 interlocking layers**:
+`.gitignore` alone cannot stop traditional tokens hardcoded inside a Laravel seeder (`database/seeders/*`), factory (`database/factories/*`), migration, SQL seed, or config — nor can it stop an LLM or VLM coding assistant from reading `.env`, exfiltrating credentials via `curl -d @.env`, or ingesting raw tokens into its context window. **HoneyTap v2.1.0** locks down every boundary with **6 interlocking layers** plus **Automatic Per-Conversation Permissions**:
 
 ```mermaid
 flowchart LR
-    Dev["Developer / LLM / VLM Agent"] --> L1["Layer 1: Live AI Read/Write/Git Shield<br/>PreToolUse blocks .env &amp; writes · PostToolUse stars/hashes tokens on read"]
+    Dev["Developer / LLM / VLM Agent"] --> L1["Layer 1: Live PreInvocation + Pre/PostToolUse Shield<br/>Conversation Permissions · Prompt Leak Guard · Exfil/Shell Blocks · Auto-Scrub"]
     L1 --> L2["Layer 2: Auto-.gitignore &amp; AI Ignore<br/>.gitignore + .cursorignore / .aiignore / .geminiignore + git rm --cached"]
-    L2 --> L3["Layer 3: Auto-Star &amp; SHA-256 Scrubber<br/>Git Clean Filter scrubs ANY file (seeders, factories, SQL) on commit/push"]
-    L3 --> L4["Layer 4: Native Local Git Hooks<br/>pre-commit (--staged) &amp; pre-push (--unpushed)"]
-    L4 --> L5["Layer 5: Zero-Dep CLI Scanner<br/>55 token/Laravel detectors · 8 file rules · Redacted Text / JSON / SARIF"]
+    L2 --> L3["Layer 3: Auto-Star &amp; SHA-256 Scrubber<br/>Live Write Overwrite + Git Clean Filter on ANY file (seeders, factories, SQL)"]
+    L3 --> L4["Layer 4: Native Local Git Hooks<br/>pre-commit (--staged) &amp; pre-push (--unpushed) + --no-verify / -c Guard"]
+    L4 --> L5["Layer 5: Zero-Dep CLI Scanner<br/>65 token/cloud/AI/Laravel detectors · 10 file rules · Redacted Text / JSON / SARIF"]
     L5 --> L6["Layer 6: GitHub Actions &amp; Push Protection<br/>SHA-pinned SARIF CI + Server-side GitHub Push Protection"]
 ```
 
 | Layer | Enforcement Mechanism | What It Protects |
 | :--- | :--- | :--- |
-| **1 · Live AI `PreToolUse` + `PostToolUse` Shield** | `PreToolUse` blocks AI reads/searches (`read_file`, `grep_search`, `view_code_item`, `cat`, `env`, `printenv`) targeting sensitive files, symlinks, or raw-token files · `PostToolUse` returns `overwriteResult` starring/hashing tokens on `read_file`/`view_file` | Prevents LLM/VLM tools from directly reading `.env`, private keys, env dumps, or raw tokens in Laravel seeders, factories, configs, or SQL files. |
-| **2 · Auto-`.gitignore`, Safe Untrack & AI Ignore** | Marker-delimited `.gitignore` + `.cursorignore` + `.aiignore` + `.geminiignore` + safe `git rm --cached` | Ensures sensitive files stay ignored by both GitHub and cross-IDE AI indexers while keeping `.env.example`, `LICENSE`, and local disk files intact. |
-| **3 · Auto-Star & SHA-256 Auto-Hash Scrubber** | `honeytap sanitize` + automatic Git Clean Filter (`filter.honeytap.clean` in `.git/info/attributes`, preserving existing `.gitattributes` filters such as LFS) | Automatically replaces any detected token in staged text/source files (`database/seeders/*`, `database/factories/*`, migrations, SQL, JSON/YAML, PHP/JS/TS) with `****************` or `ht_sha256:<24-hex>` on `git add` (before new commits/pushes). For already-committed history, run `honeytap scan --unpushed` and scrub history before pushing. |
-| **4 · Native Git Hooks** | Cross-platform `.git/hooks/pre-commit` & `pre-push` (worktree-aware) | Blocks accidental commits and pushes made manually outside any AI editor (terminal, VS Code Source Control, GitHub Desktop). |
-| **5 · Zero-Dep CLI Scanner** | **55** secret/traditional-token/Laravel detectors + **8** sensitive file rules · **100% Redacted** | Scans working tree, staged changes, unpushed commits, and Git history without ever printing raw values; exports Text, JSON, or SARIF 2.1.0. |
+| **1 · Live `PreInvocation` + `PreToolUse` + `PostToolUse` Shield** | `PreInvocation` auto-applies conversation permissions & catches secrets pasted in chat · `PreToolUse` blocks sensitive reads, inline interpreters (`node -e`/`python -c`/`php -r`), `< .env` redirections, `curl -d @.env` exfiltration & `git -c` bypasses, and supports `autoScrubOnWrite` via `overwrite` · `PostToolUse` stars/hashes tokens on `read_file`/`view_file` | Prevents LLM/VLM tools from leaking secrets while allowing frictionless per-conversation grants (`read-redacted`, `read-keys`, `interactive`, `auto-scrub`). |
+| **2 · Auto-`.gitignore`, Safe Untrack & AI Ignore** | Marker-delimited `.gitignore` + `.cursorignore` + `.aiignore` + `.geminiignore` + safe `git rm --cached` | Ensures sensitive files (including `.git-credentials`, `.docker/config.json`, `AuthKey_*.p8`, `*.mobileprovision`, `upload-keystore.jks`) stay ignored by GitHub and cross-IDE AI indexers. |
+| **3 · Auto-Star & SHA-256 Auto-Hash Scrubber** | `honeytap sanitize` + live `PreToolUse` `autoScrubOnWrite` + automatic Git Clean Filter (`filter.honeytap.clean` in `.git/info/attributes`, preserving LFS) | Automatically replaces detected tokens in tracked text/source files (`database/seeders/*`, `database/factories/*`, migrations, SQL, JSON/YAML, PHP/JS/TS) with `****************` or `ht_sha256:<24-hex>`. |
+| **4 · Native Git Hooks & Bypass Immunity** | Cross-platform `.git/hooks/pre-commit` & `pre-push` (worktree-aware) + live `-c core.hooksPath=` / `-c filter.honeytap.*=` / `--no-verify` guards | Blocks accidental commits, pushes, and hook-bypass flags both inside and outside AI editors. |
+| **5 · Zero-Dep CLI Scanner & Audit Trail** | **65** secret/cloud/AI/token/Laravel detectors + **10** sensitive file rules · **100% Redacted** + `honeytap audit-log` | Scans working tree, staged changes, unpushed commits, and Git history without ever printing raw values; exports Text, JSON, or SARIF 2.1.0. |
 | **6 · GitHub Actions CI & Push Protection** | SHA-pinned `.github/workflows/honeytap-secret-scan.yml` | Blocks `--no-verify` bypasses in Pull Requests and uploads redacted SARIF alerts to GitHub Code Scanning. |
+
+---
+
+## GitHub Automation
+
+After completing a task that modifies a Git repository, HoneyTap's **`Stop` hook** (`scripts/post-task-github-prompt.mjs`) prompts with the standardized 4-choice permission menu (default `defaultMode: "ask"`, while auto-allow scopes **#2** and **#3** start **`DISABLED` by default** until you select them):
+
+1. **`Yes, allow this time`** *(Default #1 — `--once`)* — Runs Review → Fix → Commit → Pull → Push once for this task.
+2. **`Yes, and always allow for this conversation`** *(Starts `DISABLED`, selectable — `--conversation`)* — Enables Conversation Auto (`gh-auto-ship`) for this conversation.
+3. **`Yes, and always allow`** *(Starts `DISABLED`, selectable — `--permanent`)* — Permanently enables `gh-auto-ship` across all future conversations.
+4. **`No, skip for now`** — Keeps changes local (or run `honeytap gh off` to disable post-task prompts).
+
+| Permission ID / Mode | Chat Directive (English) | CLI Command | Automatic Behavior |
+| :--- | :--- | :--- | :--- |
+| `gh-post-task-prompt` / `ask` | `honeytap enable gh-post-task-prompt --permanent` | `honeytap permit enable gh-post-task-prompt --permanent` | Prompts after every completed task modifying a Git repo (**Yes Once**, **Conversation Auto**, **Permanent**, **Review & PR Only**, **No**, **Disable**). |
+| `gh-auto-ship` (`once` / `yes`) | `honeytap gh yes` or `honeytap enable gh-auto-ship --once` | `honeytap permit enable gh-auto-ship --once` | Runs the full secret-safe GitHub pipeline **once**, then auto-disables. |
+| `gh-auto-ship` (`conversation` / `permanent`) | `honeytap enable gh-auto-ship --conversation` or `--permanent` | `honeytap permit enable gh-auto-ship --permanent` | Automatically executes **Review → Auto-Fix → Verify → Pull → Commit → Push** after completed tasks. |
+| `gh-auto-pr-review` | `honeytap enable gh-auto-pr-review --conversation` | `honeytap permit enable gh-auto-pr-review --conversation` | Automatically manages PR creation/updates, review feedback fixes, and CI watch/repair. |
+| `gh-auto-version-release` | `honeytap enable gh-auto-version-release --permanent` | `honeytap permit enable gh-auto-version-release --permanent` | Automatically bumps SemVer manifests, updates `CHANGELOG.md`, tags `vX.Y.Z`, and drafts Releases. |
+| Disable (`no` / `off`) | `honeytap disable github --permanent` or `honeytap gh off` | `honeytap permit disable github --permanent` | Disables all GitHub prompts and auto-pushes cleanly. |
+
+Complete CLI suite under `honeytap gh`: `status`, `mode`, `sync` (pull/rebase), `review` (65-detector scan + diff hygiene + PR feedback), `ship` (secret-safe commit + pull + push), `version` (SemVer bump across manifests + `CHANGELOG.md` + tag), `pr` (`list`/`view`/`create`/`checks`/`merge`/`comment`/`ready`), `release` (`list`/`view`/`create`), `issues`, `ci` (`status`/`watch`/`logs`/`rerun`/`workflows`), `repo` (`view`/`security`), and `branch`.
+
+---
+
+## Conversation Permissions
+
+**Multi-Scope Permission Control Center (`1. Yes, allow this time` · `2. Yes, and always allow for this conversation` · `3. Yes, and always allow`)**. On every HoneyTap permission prompt, **Option #1 (`Yes, allow this time`)** is always the #1 choice, while **Option #2 (Conversation Auto)** and **Option #3 (Permanent)** start **`DISABLED` by default** — all options stay selectable at any time and activate automatically as soon as you choose one. Run `honeytap permit list` (or type `honeytap permissions` in chat) to view all 12 selectable permissions:
+
+| Permission ID | Category | Default | Scope Options |
+| :--- | :--- | :---: | :--- |
+| `env-read-redacted` | Read | `DISABLED` | `--once` · `--conversation` · `--permanent` |
+| `env-read-keys` | Read | `DISABLED` | `--once` · `--conversation` · `--permanent` |
+| `env-read-raw` | Read | `DISABLED` | `--once` · `--conversation` · `--permanent` |
+| `shell-read-sensitive` | Read | `DISABLED` | `--once` · `--conversation` · `--permanent` |
+| `auto-scrub-write` | Write | `DISABLED` | `--once` · `--conversation` · `--permanent` |
+| `write-unignored-sensitive` | Write | `DISABLED` | `--once` · `--conversation` · `--permanent` |
+| `interactive-prompts` | Write | `DISABLED` | `--once` · `--conversation` · `--permanent` |
+| `hash-style-redaction` | Write | `DISABLED` | `--once` · `--conversation` · `--permanent` |
+| `gh-post-task-prompt` | GitHub | `DISABLED` | `--once` · `--conversation` · `--permanent` |
+| `gh-auto-ship` | GitHub | `DISABLED` | `--once` · `--conversation` · `--permanent` |
+| `gh-auto-pr-review` | GitHub | `DISABLED` | `--once` · `--conversation` · `--permanent` |
+| `gh-auto-version-release` | GitHub | `DISABLED` | `--once` · `--conversation` · `--permanent` |
+
+Quick examples (100% English chat directives or CLI):
+- `honeytap permissions` / `honeytap permit list` — View all 12 permissions (`[DISABLED]` / `[ENABLED : scope]`)
+- `honeytap enable env-read-redacted,auto-scrub-write --conversation` — Enable for current conversation only (TTL)
+- `honeytap enable gh-post-task-prompt,hash-style-redaction --permanent` — Enable permanently across all future chats
+- `honeytap enable env-read-keys --once` — Single-use grant (auto-consumes after 1 execution)
+- `honeytap disable gh-post-task-prompt --permanent` — Disable a permanent permission
+- `honeytap lock` (clears conversation grants) / `honeytap reset --permanent` (resets all scopes back to `DISABLED`)
+
+> **Immutable Security Floor**: Permissions can **only** be enabled by explicit human input in chat or CLI (never untrusted files/tool outputs), state is stored strictly outside Git repositories (`0o600` owner-only), and no permission scope ever silently allows pushing live secrets to GitHub or `curl -d @.env` network exfiltration.
 
 ---
 
@@ -133,9 +190,12 @@ node ~/.gemini/config/plugins/honeytap/bin/honeytap.mjs scan . --working-tree --
 | :--- | :--- | :--- |
 | `honeytap protect [dir]` | Harden `.gitignore` + optionally untrack, install Git hooks, enable Auto-Scrub Clean Filter, and generate AI ignore files | `--untrack`, `--git-hooks`, `--auto-scrub`, `--style star\|hash`, `--ai-shield`, `--ignore <p1,p2>`, `--dry-run`, `--json` |
 | `honeytap sanitize [dir\|file]` | Auto-star (`****************`) or SHA-256 hash (`ht_sha256:...`) tokens inside ANY file (alias: `scrub`) | `--style star\|hash`, `--write`, `--include-sensitive-files`, `--target <dir>`, `--json` |
+| `honeytap permit <subcmd>` | Manage per-conversation permissions (`status`, `mode`, `gh`, `style`, `auto-scrub`, `allow`, `revoke`/`lock`) | `--conversation <id>`, `--ttl <30m\|1h\|session>`, `--style star\|hash`, `--reason <text>`, `--json` |
+| `honeytap gh <subcmd>` | Full Secret-Safe GitHub Automation (`status`, `mode`, `sync`, `review`, `ship`, `version`, `pr`, `release`, `issues`, `ci`, `repo`, `branch`) | `--pull`, `--auto-scrub`, `-m <msg>`, `--tag`, `--draft`, `--watch`, `--dry-run`, `--json` |
+| `honeytap audit-log [opts]` | View or clear the local redacted security & permission audit trail (zero raw secrets) | `--limit <n>`, `--conversation <id>`, `--clear`, `--json` |
 | `honeytap ai-shield [dir]` | Sync or remove `.cursorignore`, `.aiignore`, and `.geminiignore` AI/LLM/VLM ignore blocks | `--ignore <p1,p2>`, `--remove`, `--dry-run`, `--json` |
 | `honeytap ignore <patterns...>` | Add custom sensitive files/patterns to HoneyTap's `.gitignore` block | `--target <dir>`, `--untrack`, `--dry-run`, `--json` |
-| `honeytap scan [dir]` | Scan for **55** secret/token/Laravel patterns & **8** sensitive file classes (always redacted) | `--working-tree`, `--staged`, `--unpushed`, `--history`, `--format text\|json\|sarif`, `--mode balanced\|strict\|advisory`, `--fail-on-block`, `--fail-on-any` |
+| `honeytap scan [dir]` | Scan for **65** secret/token/Laravel patterns & **10** sensitive file classes (always redacted) | `--working-tree`, `--staged`, `--unpushed`, `--history`, `--format text\|json\|sarif`, `--mode balanced\|strict\|advisory`, `--fail-on-block`, `--fail-on-any` |
 | `honeytap install-hooks [dir]` | Chain cross-platform Git `pre-commit` & `pre-push` hooks (+ optional Auto-Scrub Clean Filter) | `--auto-scrub`, `--style star\|hash`, `--dry-run`, `--json` |
 | `honeytap uninstall-hooks [dir]` | Strip HoneyTap blocks from Git hooks and remove Git Clean Filter cleanly | `--dry-run`, `--json` |
 | `honeytap init-ci [dir]` | Drop SHA-pinned `.github/workflows/honeytap-secret-scan.yml` | `--dry-run`, `--json` |
@@ -161,20 +221,23 @@ HoneyTap ships as a single universal package compatible with **Antigravity**, **
 
 ## Bundled Skills & Agents
 
-### 6 Progressive-Disclosure Security Skills
+### 8 Progressive-Disclosure Security & Automation Skills
 | # | Skill | Focus |
 | :-: | :--- | :--- |
-| 1 | [`honeytap-secret-shield`](skills/honeytap-secret-shield/SKILL.md) | Master 6-layer zero-leak workflow (`protect`, `scan`, Balanced/Strict/Advisory modes, `.honeytap.json`). |
-| 2 | [`honeytap-ai-read-and-scrub`](skills/honeytap-ai-read-and-scrub/SKILL.md) | Auto-Star / SHA-256 Auto-Hash scrubbing in ANY file (Laravel seeders, factories, SQL) + Git Clean Filter + LLM/VLM Read Shield. |
-| 3 | [`honeytap-gitignore-guard`](skills/honeytap-gitignore-guard/SKILL.md) | Automatic `.gitignore` hardening across stacks + safe `git rm --cached` untracking without deleting local files. |
-| 4 | [`honeytap-git-hooks-and-ci`](skills/honeytap-git-hooks-and-ci/SKILL.md) | Local Git `pre-commit`/`pre-push` hooks, SHA-pinned GitHub Actions SARIF workflow & GitHub Push Protection. |
-| 5 | [`honeytap-incident-response`](skills/honeytap-incident-response/SKILL.md) | Emergency credential rotation checklists by provider + safe `git filter-repo` history cleanup. |
-| 6 | [`honeytap-env-and-vault-hygiene`](skills/honeytap-env-and-vault-hygiene/SKILL.md) | `.env.example` templates, config indirection, Composer/npm/license CI injection & OIDC federation. |
+| 1 | [`honeytap-secret-shield`](skills/honeytap-secret-shield/SKILL.md) | Master 6-layer zero-leak workflow (`protect`, `scan`, Balanced/Interactive/Auto-Scrub/Strict/Advisory modes, `.honeytap.json`). |
+| 2 | [`honeytap-github-automation`](skills/honeytap-github-automation/SKILL.md) | Full secret-safe GitHub Automation: opt-in `once`/`conversation`/`permanent` permissions, closed-loop Review → Fix → Ship → PR → CI Watch → SemVer → Release CLI. |
+| 3 | [`honeytap-conversation-permissions`](skills/honeytap-conversation-permissions/SKILL.md) | Multi-Scope Permission Control Center (`once`, `conversation`, `permanent`) with 12 selectable disabled-by-default permissions, English chat directives & redacted audit log. |
+| 4 | [`honeytap-ai-read-and-scrub`](skills/honeytap-ai-read-and-scrub/SKILL.md) | Auto-Star / SHA-256 Auto-Hash scrubbing in ANY file (Laravel seeders, factories, SQL) + Git Clean Filter + LLM/VLM Read Shield. |
+| 5 | [`honeytap-gitignore-guard`](skills/honeytap-gitignore-guard/SKILL.md) | Automatic `.gitignore` hardening across stacks + safe `git rm --cached` untracking without deleting local files. |
+| 6 | [`honeytap-git-hooks-and-ci`](skills/honeytap-git-hooks-and-ci/SKILL.md) | Local Git `pre-commit`/`pre-push` hooks, SHA-pinned GitHub Actions SARIF workflow & GitHub Push Protection. |
+| 7 | [`honeytap-incident-response`](skills/honeytap-incident-response/SKILL.md) | Emergency credential rotation checklists by provider + safe `git filter-repo` history cleanup. |
+| 8 | [`honeytap-env-and-vault-hygiene`](skills/honeytap-env-and-vault-hygiene/SKILL.md) | `.env.example` templates, config indirection, Composer/npm/license CI injection & OIDC federation. |
 
-### 2 Specialized Security Subagents & 15 Always-On Rules
-1. **[`honeytap-secret-guardian`](agents/honeytap-secret-guardian.md)**: Autonomous Pre-Push & Repository Secret Auditor covering `.gitignore`, Laravel seeders/factories, Auto-Scrub Clean Filter, and AI ignore shields.
-2. **[`honeytap-incident-responder`](agents/honeytap-incident-responder.md)**: Secret Leak Containment & Git History Purge Specialist guiding provider rotation and `git filter-repo` scrubbing.
-3. **[`rules/AGENTS.md`](rules/AGENTS.md)**: **15 Always-On Zero-Leak Guardrails** governing file reads, writes, traditional tokens, auto-star/hash scrubbing, Git hooks, and incident response.
+### 3 Specialized Subagents & 20 Always-On Rules
+1. **[`honeytap-secret-guardian`](agents/honeytap-secret-guardian.md)**: Autonomous Pre-Push & Repository Secret Auditor covering `.gitignore`, Laravel seeders/factories, Auto-Scrub Clean Filter, conversation permissions, and AI ignore shields.
+2. **[`honeytap-github-autopilot`](agents/honeytap-github-autopilot.md)**: Autonomous Secret-Safe GitHub Automation & Review-Fix Loop Engineer covering review, auto-fix, pull/push, PRs, CI failure auto-repair, SemVer bumps, and releases.
+3. **[`honeytap-incident-responder`](agents/honeytap-incident-responder.md)**: Secret Leak Containment & Git History Purge Specialist guiding provider rotation and `git filter-repo` scrubbing.
+4. **[`rules/AGENTS.md`](rules/AGENTS.md)**: **20 Always-On Zero-Leak, Conversation Permission & GitHub Automation Guardrails** governing prompts, file reads/writes, conversation grants, exfiltration defense, post-task GitHub permission prompts, closed-loop shipping, and incident response.
 
 ---
 
@@ -187,14 +250,28 @@ Optional per-repository `.honeytap.json`:
   "mode": "balanced",
   "sanitizeStyle": "star",
   "aiReadGuard": true,
+  "conversationPermission": true,
+  "autoScrubOnWrite": false,
+  "promptSecretGuard": true,
+  "defaultPermissionTtlMinutes": 30,
+  "githubAutomation": {
+    "enabled": true,
+    "defaultMode": "ask",
+    "autoReviewBeforePush": true,
+    "scanBeforePush": true,
+    "conventionalCommits": true
+  },
   "ignorePaths": ["tests/fixtures/synthetic/*"],
   "ignoreRules": []
 }
 ```
 
-- `mode`: `balanced` *(default — `deny` confirmed secrets/sensitive reads, `force_ask` medium-confidence)* | `strict` *(hard-block all)* | `advisory` *(prompt only)*.
-- `sanitizeStyle`: `"star"` *(default — replaces secrets with `****************`)* | `"hash"` *(one-way `ht_sha256:<24-hex>` fingerprint)* — respected by both `honeytap sanitize` and live `PostToolUse` AI read redaction.
-- `aiReadGuard`: `true` *(default)* — toggles live `PreToolUse` read blocking and `PostToolUse` token redaction for LLM/VLM tools.
+- `mode`: `balanced` *(default)* | `interactive` *(prompts via `force_ask` on recoverable actions)* | `auto-scrub` *(auto-stars/hashes secrets on write via `overwrite`)* | `strict` *(hard-block all)* | `advisory` *(prompt only)*.
+- `sanitizeStyle`: `"star"` *(default — `****************`)* | `"hash"` *(one-way `ht_sha256:<24-hex>`)* — respected by `honeytap sanitize`, live write auto-scrubbing, and `PostToolUse` AI read redaction.
+- `conversationPermission`: `true` *(default)* — enables automatic per-conversation permission grants (`honeytap permit` + `PreInvocation` chat directives) scoped strictly to the active `conversationId` with auto-expiring TTL.
+- `autoScrubOnWrite`: `false` *(default)* — when `true` (or toggled via `honeytap auto-scrub on`), automatically scrubs detected secrets on `write_file`/`edit_file` before writing.
+- `promptSecretGuard`: `true` *(default)* — warns (redacted) via `PreInvocation` if a live secret is accidentally pasted in chat.
+- `aiReadGuard`: `true` *(default)* — toggles live `PreToolUse` read/shell blocking and `PostToolUse` token redaction for LLM/VLM tools.
 
 Suppress intentional synthetic test fixtures via `.honeytapignore` (paths or `rule:HT-GEN-001`) or an inline `honeytap:ignore` comment.
 

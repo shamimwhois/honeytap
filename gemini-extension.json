@@ -1,6 +1,6 @@
 {
   "name": "honeytap",
-  "version": "2.0.0",
-  "description": "HoneyTap 6-Layer Zero-Leak Secret Shield — Auto-.gitignore, Auto-Star/SHA-256 scrubbing, live LLM/VLM read/write redaction, 55 token/secret/Laravel detectors & GitHub Push Protection.",
+  "version": "2.3.0",
+  "description": "HoneyTap 6-Layer Zero-Leak Secret Shield, Multi-Scope Permission Control Center (once/conversation/permanent, 12 opt-in permissions disabled by default) & Full Secret-Safe GitHub Automation CLI.",
   "contextFileName": "GEMINI.md"
 }

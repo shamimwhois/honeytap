@@ -1,8 +1,8 @@
 {
   "name": "honeytap",
-  "displayName": "HoneyTap — Zero-Leak Secret Shield",
-  "version": "2.0.0",
-  "description": "6-layer zero-leak security shield preventing API keys, traditional tokens, Laravel seeder/factory credentials, commercial license keys, private keys, and .env files from ever reaching GitHub or LLM/VLM context windows. Includes automatic .gitignore hardening, Auto-Star/SHA-256 Git Clean Filter scrubbing, live AI PreToolUse/PostToolUse read/write/git redaction, native Git hooks, 55 zero-dependency detectors, and multi-IDE support.",
+  "displayName": "HoneyTap — Secret Shield & GitHub Autopilot",
+  "version": "2.3.0",
+  "description": "6-layer zero-leak security shield + Multi-Scope Permission Control Center (once, conversation auto, permanent — 12 opt-in permissions all disabled by default) + Full Secret-Safe GitHub Automation CLI (post-task prompts, Review -> Fix -> Verify -> Pull -> Commit -> Push -> PR -> CI Watch -> SemVer -> Release), Auto-Star/SHA-256 scrubbing, 65 secret detectors, 10 file rules, and multi-IDE support.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Shamim",
@@ -14,8 +14,8 @@
   },
   "homepage": "https://github.com/shamimwhois/honeytap#readme",
   "suggestedPrompts": [
+    "Show all 12 HoneyTap permissions (disabled by default) and let me select which ones to enable for once, conversation auto, or permanent scope",
     "Protect this repository with HoneyTap: auto-harden .gitignore, enable Auto-Star/SHA-256 Git Clean Filter scrubbing, generate AI ignore shields, and install Git hooks",
-    "Scan and auto-scrub traditional tokens and credentials in Laravel seeders, factories, migrations, and configs using HoneyTap",
-    "Add HoneyTap SHA-pinned GitHub Actions secret scanning with SARIF upload and verify our LLM/VLM read shield setup"
+    "Run HoneyTap GitHub Automation: review, fix issues, verify tests, commit, sync, push, and manage PRs, SemVer versions, or releases"
   ]
 }

@@ -1,5 +1,12 @@
 {
   "honeytap-secret-and-git-guard": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/pre-invocation-guard.mjs",
+        "timeout": 10
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|read_file|view_file|view_file_outline|view_code_item|grep_search|run_command",
@@ -22,6 +29,13 @@
             "timeout": 15
           }
         ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./scripts/post-task-github-prompt.mjs",
+        "timeout": 15
       }
     ]
   }

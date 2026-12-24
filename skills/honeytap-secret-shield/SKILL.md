@@ -4,7 +4,7 @@ description: "Master HoneyTap 6-layer zero-leak orchestrator protecting reposito
 license: MIT
 metadata:
   author: shamimwhois
-  version: "2.0.0"
+  version: "2.3.0"
   category: secret-shield
 ---
 
@@ -45,12 +45,20 @@ Customize enforcement strictness per repository with `.honeytap.json`:
 ```json
 {
   "mode": "balanced",
+  "sanitizeStyle": "star",
+  "aiReadGuard": true,
+  "conversationPermission": true,
+  "autoScrubOnWrite": false,
+  "promptSecretGuard": true,
+  "defaultPermissionTtlMinutes": 30,
   "ignorePaths": ["tests/fixtures/synthetic-keys/*"],
   "ignoreRules": []
 }
 ```
 
 - `balanced` *(default)*: Hard-blocks (`deny`) confirmed secrets & tracked sensitive files; prompts (`force_ask`) on medium-confidence matches.
+- `interactive`: Prompts (`force_ask`) inside the conversation on recoverable blocks so the user chooses per action.
+- `auto-scrub`: Automatically stars or SHA-256 hashes detected tokens on write/edit via native `overwrite`.
 - `strict`: Hard-blocks (`deny`) every detected secret or sensitive file unless allowlisted in `.honeytapignore`.
 - `advisory`: Always prompts (`force_ask`) without hard-blocking.
 
@@ -58,6 +66,8 @@ Scope intentional synthetic test fixtures via `.honeytapignore` or an inline `ho
 
 ## Related HoneyTap Skills
 
+- `honeytap-conversation-permissions` — Dynamic per-chat permission grants (`read-redacted`, `read-keys`, `auto-scrub`, `mode`, `style`, `lock`), `PreInvocation` directives & redacted audit log.
+- `honeytap-ai-read-and-scrub` — Auto-Star / SHA-256 scrubbing & LLM/VLM read shield.
 - `honeytap-gitignore-guard` — Auto-ignore rules by stack & safe `git rm --cached` workflows.
 - `honeytap-git-hooks-and-ci` — Local Git hooks, SHA-pinned GitHub Actions & GitHub Push Protection.
 - `honeytap-incident-response` — Emergency credential rotation & `git filter-repo` history cleanup.

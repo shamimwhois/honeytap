@@ -1,8 +1,8 @@
 {
   "name": "honeytap",
   "displayName": "HoneyTap — Zero-Leak Secret Shield",
-  "version": "2.0.0",
-  "description": "6-layer zero-leak secret shield with Auto-Star/SHA-256 scrubbing, .cursorignore AI read shield, and 55 token/secret/Laravel detectors preventing API keys, traditional tokens, license keys, private keys, and .env files from ever reaching GitHub or AI models.",
+  "version": "2.3.0",
+  "description": "6-layer zero-leak secret shield + multi-scope permission matrix (once, conversation auto, permanent — 12 opt-in permissions disabled by default) + full secret-safe GitHub Automation CLI, Auto-Star/SHA-256 scrubbing, .cursorignore AI read shield, and 65 secret detectors.",
   "author": {
     "name": "Shamim",
     "url": "https://github.com/shamimwhois"

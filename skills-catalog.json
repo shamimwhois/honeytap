@@ -1,6 +1,6 @@
 {
   "name": "honeytap",
-  "version": "2.0.0",
+  "version": "2.3.0",
   "repository": "https://github.com/shamimwhois/honeytap",
   "npxSkillsCommand": "npx skills add https://github.com/shamimwhois/honeytap",
   "agents": [
@@ -29,6 +29,12 @@
       "description": "Auto-star (****************) or SHA-256 auto-hash (ht_sha256:...) traditional tokens, API keys, license keys, and credentials inside ANY file (including Laravel database/seeders, database/factories, migrations, SQL dumps, configs, and code) before git commit/push via Git Clean Filter, AND shield sensitive files and embedded tokens from LLM/VLM/AI read access using live PreToolUse/PostToolUse hooks and .cursorignore/.aiignore/.geminiignore. Use whenever protecting seeders, factories, or codebases from leaking tokens to GitHub or AI models."
     },
     {
+      "slug": "honeytap-conversation-permissions",
+      "category": "conversation-permissions",
+      "path": "skills/honeytap-conversation-permissions",
+      "description": "Multi-scope HoneyTap Permission Control Center supporting 3 scopes (once, conversation auto, permanent) and a 12-capability selectable permission matrix where every opt-in permission starts DISABLED by default so users inspect what is disabled and explicitly select which permissions to enable anytime via chat directives, interactive multi-select prompts, or `honeytap permit`."
+    },
+    {
       "slug": "honeytap-env-and-vault-hygiene",
       "category": "vault-hygiene",
       "path": "skills/honeytap-env-and-vault-hygiene",
@@ -39,6 +45,12 @@
       "category": "hooks-and-ci",
       "path": "skills/honeytap-git-hooks-and-ci",
       "description": "Configure local Git pre-commit and pre-push secret-blocking hooks, drop a SHA-pinned GitHub Actions HoneyTap secret scanning workflow with SARIF Code Scanning upload, and enable native GitHub Secret Scanning and Push Protection. Use when hardening local Git workflows or CI/CD pipelines against accidental secret pushes."
+    },
+    {
+      "slug": "honeytap-github-automation",
+      "category": "github-automation",
+      "path": "skills/honeytap-github-automation",
+      "description": "Full secret-safe GitHub Automation suite for HoneyTap: opt-in post-task permission prompts (Stop hook) and multi-scope permissions (once, conversation auto, permanent) across 4 GitHub capabilities (gh-post-task-prompt, gh-auto-ship, gh-auto-pr-review, gh-auto-version-release), plus closed-loop Review -> Auto-Fix -> Verify -> Commit -> Sync/Pull -> Push -> PR -> CI Watch -> SemVer Version Bump -> Changelog -> GitHub Release -> Issues & Repo Security Hardening via `honeytap gh`."
     },
     {
       "slug": "honeytap-gitignore-guard",

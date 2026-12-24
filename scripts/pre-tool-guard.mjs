@@ -1,23 +1,45 @@
 #!/usr/bin/env node
 /**
- * HoneyTap Live PreToolUse Secret & Git Guard
+ * HoneyTap Live PreToolUse Secret, Conversation Permission & Git Guard (v2.1.0)
  *
- * Enforces Balanced Defense (configurable via .honeytap.json: balanced | strict | advisory):
- * - Intercepts full file writes AND reconstructs resulting file content for partial edits
- *   (preventing split-secret bypasses where a small replacement completes an existing secret).
- * - Allows editing local sensitive files (.env, etc.) ONLY once safely ignored by .gitignore
- *   and NOT tracked in Git; hard-blocks tracked sensitive files and prompts on unignored ones.
- * - Parses Git global options (e.g. `git -C /repo push`, `git --work-tree=... commit`) before
- *   dispatching staged/unpushed secret scans.
- * - Scans BOTH filenames and actual file contents on `gh release upload` and `gh gist create`.
+ * Enforces Balanced Defense + Per-Conversation Permissions + Hardened Shell/Git Guards:
+ * - Conversation Permissions (`lib/permissions.mjs`, enabled by default):
+ *   - Honors scoped, TTL-bounded per-conversation grants (`read-redacted`, `read-keys`,
+ *     `read-raw`, `write`, `edit`, `rule`, `path`, `shell-read`) and mode overrides
+ *     (`interactive`, `auto-scrub`, `balanced`, `strict`, `advisory`).
+ *   - When `autoScrubOnWrite` is active (via `.honeytap.json` or conversation `auto-scrub on`),
+ *     automatically stars or SHA-256 hashes detected secrets on write/edit using native
+ *     Antigravity `overwrite` arguments so scrubbing happens automatically.
+ * - Hardened Shell, Interpreter & Exfiltration Defenses:
+ *   - Blocks direct shell reads, input redirections (`< .env`), command substitutions
+ *     (`$(cat .env)`), scripting one-liners (`node -e`, `python -c`, `php -r`, `pwsh -c`)
+ *     reading sensitive files or dumping env (`process.env`, `os.environ`, `$env:`, `$_ENV`).
+ *   - Blocks network exfiltration (`curl -d @.env`, `curl -F file=@id_rsa`, `Invoke-RestMethod -InFile .env`,
+ *     `scp .env remote:`, live secrets in `curl`/`wget` headers or URLs).
+ *   - Blocks Git security bypasses (`git -c core.hooksPath=...`, `git -c filter.honeytap.*=...`,
+ *     `--no-verify` with staged/unpushed secrets).
+ * - Immutable Security Floor: conversation permissions NEVER silently allow pushing live
+ *   secrets to GitHub, force-adding `.env`, or exfiltrating secrets over the network.
  *
- * Output strictly follows Antigravity PreToolUse protojson contract (`decision`, `reason` only).
+ * Output strictly follows Antigravity PreToolUse protojson contract (`decision`, `reason`, `overwrite`).
  * Never prints raw secrets — all findings are redacted.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  appendAuditEvent,
+  consumeOnceGrant,
+  consumeOncePermission,
+  formatStandardPermissionPrompt,
+  hasConversationGrant,
+  loadConversationPermissions,
+  resolveEffectiveConfig,
+  resolveReadGrant,
+  setPendingPrompt,
+} from '../lib/permissions.mjs';
 import { classifySensitiveFile, decisionForConfidence } from '../lib/rules.mjs';
+import { sanitizeText } from '../lib/sanitizer.mjs';
 import {
   isGitIgnored,
   isGitRepo,
@@ -37,25 +59,30 @@ const SHELL_READ_CMDS = new Set([
   'cat', 'type', 'get-content', 'gc', 'head', 'tail', 'less', 'more', 'sed', 'awk',
   'grep', 'rg', 'select-string', 'sls', 'jq', 'base64', 'xxd', 'strings', 'nl',
 ]);
+const INTERPRETER_CMDS = new Set([
+  'node', 'python', 'python3', 'py', 'php', 'ruby', 'perl', 'pwsh', 'powershell', 'bash', 'sh', 'zsh',
+]);
+const NET_EXFIL_CMDS = new Set([
+  'curl', 'wget', 'invoke-restmethod', 'irm', 'invoke-webrequest', 'iwr', 'scp', 'rsync', 'nc', 'ncat',
+]);
 const SKIP_SEARCH_DIRS = new Set(['.git', 'node_modules', 'vendor', 'dist', 'build', '.next', '.nuxt', 'target', '__pycache__', '.venv']);
 const MAX_UPLOAD_SCAN_BYTES = 1024 * 1024;
 
-function emit(decision, reason) {
-  const out = reason ? { decision, reason } : { decision };
+function emit(decision, reason, overwrite) {
+  const out = { decision };
+  if (reason) out.reason = reason;
+  if (overwrite && typeof overwrite === 'object' && Object.keys(overwrite).length > 0) {
+    out.overwrite = overwrite;
+  }
   process.stdout.write(`${JSON.stringify(out)}\n`);
   process.exit(0);
 }
 
-/**
- * Walk upward from startDir to locate nearest Git repository root.
- */
 function findGitRoot(startDir) {
   if (!startDir) return null;
   let current = path.resolve(startDir);
   for (let depth = 0; depth < 20; depth++) {
-    if (fs.existsSync(path.join(current, '.git'))) {
-      return current;
-    }
+    if (fs.existsSync(path.join(current, '.git'))) return current;
     const parent = path.dirname(current);
     if (parent === current) break;
     current = parent;
@@ -63,11 +90,6 @@ function findGitRoot(startDir) {
   return null;
 }
 
-/**
- * Construct resulting file content for both full-write and partial-edit tool calls.
- * For edits, applies replacements to current disk content so split secrets cannot slip past.
- * Returns `{ ok: false, reason }` if an edit cannot be reconstructed reliably.
- */
 function buildResultingContent(toolName, absTarget, args) {
   const isFullWrite =
     WRITE_TOOLS.has(toolName) ||
@@ -87,7 +109,6 @@ function buildResultingContent(toolName, absTarget, args) {
     return { ok: true, content: String(text) };
   }
 
-  // Partial edit tool call: reconstruct full post-edit file content in memory
   if (!fs.existsSync(absTarget)) {
     return { ok: false, reason: 'target file does not exist on disk for partial edit inspection' };
   }
@@ -99,7 +120,6 @@ function buildResultingContent(toolName, absTarget, args) {
     return { ok: false, reason: 'unable to read existing file for partial edit inspection' };
   }
 
-  // Collect normalized { target, replacement, replaceAll } operations
   const ops = [];
   if (Array.isArray(args.Edits) && args.Edits.length > 0) {
     for (const e of args.Edits) {
@@ -137,8 +157,55 @@ function buildResultingContent(toolName, absTarget, args) {
 }
 
 /**
- * Format concise redacted findings summary for hook block/prompt reason.
+ * Build an Antigravity `overwrite` argument object that automatically scrubs detected
+ * secrets/tokens in write_file or edit_file payloads when `autoScrubOnWrite` is enabled.
  */
+function buildAutoScrubOverwrite(toolName, args, relPath, style, ignoreRules) {
+  const isFullWrite =
+    WRITE_TOOLS.has(toolName) ||
+    typeof args.Content === 'string' ||
+    typeof args.content === 'string' ||
+    typeof args.CodeContent === 'string';
+
+  if (isFullWrite && !EDIT_TOOLS.has(toolName)) {
+    const key = typeof args.Content === 'string' ? 'Content' : typeof args.content === 'string' ? 'content' : 'CodeContent';
+    const res = sanitizeText(String(args[key] ?? ''), relPath, { style, ignoreRules });
+    if (res.changed) return { overwrite: { [key]: res.sanitized }, count: res.count };
+    return null;
+  }
+
+  if (Array.isArray(args.Edits) && args.Edits.length > 0) {
+    let total = 0;
+    const nextEdits = args.Edits.map((e) => {
+      const res = sanitizeText(String(e.Replacement ?? ''), relPath, { style, ignoreRules });
+      if (res.changed) total += res.count;
+      return { ...e, Replacement: res.changed ? res.sanitized : e.Replacement };
+    });
+    if (total > 0) return { overwrite: { Edits: nextEdits }, count: total };
+    return null;
+  }
+
+  if (Array.isArray(args.ReplacementChunks) && args.ReplacementChunks.length > 0) {
+    let total = 0;
+    const nextChunks = args.ReplacementChunks.map((c) => {
+      const res = sanitizeText(String(c.ReplacementContent ?? ''), relPath, { style, ignoreRules });
+      if (res.changed) total += res.count;
+      return { ...c, ReplacementContent: res.changed ? res.sanitized : c.ReplacementContent };
+    });
+    if (total > 0) return { overwrite: { ReplacementChunks: nextChunks }, count: total };
+    return null;
+  }
+
+  for (const key of ['Replacement', 'ReplacementContent', 'new_string']) {
+    if (typeof args[key] === 'string') {
+      const res = sanitizeText(args[key], relPath, { style, ignoreRules });
+      if (res.changed) return { overwrite: { [key]: res.sanitized }, count: res.count };
+    }
+  }
+
+  return null;
+}
+
 function formatHookFindings(findings, prefix) {
   const shown = findings.slice(0, 5);
   const lines = shown.map((f) => `- [${f.ruleId}] ${f.file}:${f.line} — ${f.name} (${f.maskedMatch})`);
@@ -148,10 +215,13 @@ function formatHookFindings(findings, prefix) {
   return `${prefix}\n${lines.join('\n')}`;
 }
 
-/**
- * Scan up to depth 4 inside a directory for any UNIGNORED sensitive files (`.env`, `license.key`, etc.)
- * that `grep_search` would otherwise read and expose raw to an LLM/VLM model.
- */
+function decisionForRecoverable(cfg) {
+  if (cfg.effectiveMode === 'advisory' || cfg.effectiveMode === 'interactive') {
+    return 'force_ask';
+  }
+  return 'deny';
+}
+
 function findUnignoredSensitiveDescendant(searchDir, repoRoot, cfg) {
   const inGit = isGitRepo(repoRoot);
   const stack = [{ dir: searchDir, depth: 0 }];
@@ -190,9 +260,6 @@ function findUnignoredSensitiveDescendant(searchDir, repoRoot, cfg) {
   return null;
 }
 
-/**
- * Inspect an existing regular local file for raw secrets before allowing an unredacted read/search tool.
- */
 function scanLocalFileForSecrets(absFile, relLabel, cfg) {
   try {
     const st = fs.statSync(absFile);
@@ -205,11 +272,6 @@ function scanLocalFileForSecrets(absFile, relLabel, cfg) {
   }
 }
 
-/**
- * Strip leading POSIX environment variable assignments (`FOO=bar cmd ...`) and resolve
- * `env [opts] [VAR=VAL...] [cmd ...]`. Returns `{ isBareEnvDump: true }` when `env` is invoked
- * without a command (which prints all environment variables), or `{ tokens: effectiveTokens }`.
- */
 function resolveShellCommandTokens(tokens) {
   let idx = 0;
   while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) {
@@ -246,11 +308,7 @@ function resolveShellCommandTokens(tokens) {
 }
 
 /**
- * Block AI / LLM / VLM read or search tools from directly accessing sensitive secret files
- * (.env, *.pem, *.key, license.key, *.lic, credentials.json, auth.json, *.tfvars) or
- * leaking raw tokens via unredacted tools (`grep_search`, `view_code_item`, `view_file_outline`).
- * Regular source files opened with `read_file`/`view_file` are allowed here and automatically
- * starred/hashed in `scripts/post-read-redact.mjs` if any tokens appear inside them.
+ * Inspect read/search tools with Conversation Permission support.
  */
 function handleReadTool(toolName, payload, args) {
   const rawTarget = args.Path || args.AbsolutePath || args.SearchPath || args.file_path || args.path || '';
@@ -263,7 +321,11 @@ function handleReadTool(toolName, payload, args) {
   const repoRoot = findGitRoot(path.dirname(absTarget)) || findGitRoot(baseCwd) || path.resolve(baseCwd);
   const relPath = path.relative(repoRoot, absTarget).split(path.sep).join('/');
 
-  const cfg = loadProjectConfig(repoRoot);
+  const conversationId = String(payload.conversationId || '').trim();
+  const baseCfg = loadProjectConfig(repoRoot);
+  const convState = baseCfg.conversationPermission ? loadConversationPermissions(conversationId, repoRoot) : null;
+  const cfg = resolveEffectiveConfig(baseCfg, convState);
+
   if (cfg.aiReadGuard === false) return emit('allow');
   if (isPathIgnoredByHoneytap(relPath, cfg.ignorePaths)) return emit('allow');
 
@@ -282,15 +344,49 @@ function handleReadTool(toolName, payload, args) {
   for (const candidate of candidates) {
     const fileCls = classifySensitiveFile(candidate);
     if (fileCls.sensitive && !cfg.ignoreRules.has(fileCls.id)) {
-      const decision = cfg.mode === 'advisory' ? 'force_ask' : 'deny';
+      // Allow read_file / view_file if the user explicitly granted a conversation permission!
+      // (PostToolUse will still star/hash all values for `read-redacted` and `read-keys`!)
+      if (!UNREDACTED_READ_TOOLS.has(toolName)) {
+        const readGrant = resolveReadGrant(convState, candidate) || resolveReadGrant(convState, relPath);
+        if (readGrant) {
+          appendAuditEvent({
+            conversationId,
+            event: 'pre_read_permitted',
+            decision: 'allow',
+            action: readGrant,
+            target: candidate,
+            ruleId: fileCls.id,
+          });
+          return emit('allow');
+        }
+      }
+
+      const decision = decisionForRecoverable(cfg);
+      if (conversationId && cfg.conversationPermission) {
+        setPendingPrompt(conversationId, {
+          kind: 'grant',
+          permissionId: 'env-read-redacted',
+          action: 'read-redacted',
+          target: candidate,
+        });
+      }
+      appendAuditEvent({
+        conversationId,
+        event: 'pre_read_blocked',
+        decision,
+        target: candidate,
+        ruleId: fileCls.id,
+      });
+      const hint = cfg.conversationPermission
+        ? `\n${formatStandardPermissionPrompt('env-read-redacted', convState, { denyLabel: 'No, keep blocked' })}`
+        : '';
       return emit(
         decision,
-        `[HoneyTap AI/LLM Read Shield] Blocked AI read/search access to sensitive file "${candidate}" (${fileCls.id}). ${fileCls.reason} Read ".env.example" or inspect sanitized structure instead.`,
+        `[HoneyTap AI/LLM Read Shield] Blocked AI read/search access to sensitive file "${candidate}" (${fileCls.id}). ${fileCls.reason} Read ".env.example" instead.${hint}`,
       );
     }
   }
 
-  // Unredacted search/outline tools cannot rewrite stdout via PostToolUse; inspect targets directly in PreToolUse
   if (UNREDACTED_READ_TOOLS.has(toolName) && fs.existsSync(absTarget)) {
     let st;
     try {
@@ -301,16 +397,19 @@ function handleReadTool(toolName, payload, args) {
     if (st?.isDirectory() && toolName === 'grep_search') {
       const unignored = findUnignoredSensitiveDescendant(absTarget, repoRoot, cfg);
       if (unignored) {
-        const decision = cfg.mode === 'advisory' ? 'force_ask' : 'deny';
+        const decision = decisionForRecoverable(cfg);
         return emit(
           decision,
           `[HoneyTap AI/LLM Read Shield] Blocked grep_search on "${relPath || '.'}" because unignored sensitive file "${unignored.rel}" (${unignored.cls.id}) would be searched raw. Run "honeytap protect . --untrack --ai-shield" first.`,
         );
       }
     } else if (st?.isFile()) {
+      if (hasConversationGrant(convState, ['read-raw', 'path'], relPath)) {
+        return emit('allow');
+      }
       const findings = scanLocalFileForSecrets(absTarget, relPath, cfg);
       if (findings.length > 0) {
-        const decision = cfg.mode === 'advisory' ? 'force_ask' : 'deny';
+        const decision = decisionForRecoverable(cfg);
         return emit(
           decision,
           formatHookFindings(
@@ -326,7 +425,7 @@ function handleReadTool(toolName, payload, args) {
 }
 
 /**
- * Inspect write/edit tool call before files are modified.
+ * Inspect write/edit tool calls with Conversation Permission & `autoScrubOnWrite` overwrite support.
  */
 function handleWriteTool(toolName, payload, args) {
   const rawTarget = args.Path || args.TargetFile || args.file_path || args.path || '';
@@ -339,7 +438,11 @@ function handleWriteTool(toolName, payload, args) {
   const repoRoot = findGitRoot(path.dirname(absTarget)) || findGitRoot(baseCwd) || path.resolve(baseCwd);
   const relPath = path.relative(repoRoot, absTarget).split(path.sep).join('/');
 
-  const cfg = loadProjectConfig(repoRoot);
+  const conversationId = String(payload.conversationId || '').trim();
+  const baseCfg = loadProjectConfig(repoRoot);
+  const convState = baseCfg.conversationPermission ? loadConversationPermissions(conversationId, repoRoot) : null;
+  const cfg = resolveEffectiveConfig(baseCfg, convState);
+
   if (isPathIgnoredByHoneytap(relPath, cfg.ignorePaths)) {
     return emit('allow');
   }
@@ -359,14 +462,37 @@ function handleWriteTool(toolName, payload, args) {
       );
     }
 
-    if (ignored) {
+    if (ignored || hasConversationGrant(convState, ['write', 'edit', 'path'], relPath)) {
+      if (!ignored) {
+        consumeOncePermission(conversationId, 'write-unignored-sensitive', repoRoot);
+        consumeOnceGrant(conversationId, ['write', 'edit', 'path'], relPath, repoRoot);
+        appendAuditEvent({
+          conversationId,
+          event: 'pre_write_permitted',
+          decision: 'allow',
+          action: 'write',
+          target: relPath,
+          ruleId: fileCls.id,
+        });
+      }
       return emit('allow');
     }
 
-    const decision = cfg.mode === 'strict' ? 'deny' : 'force_ask';
+    const decision = cfg.effectiveMode === 'strict' ? 'deny' : 'force_ask';
+    if (conversationId && cfg.conversationPermission) {
+      setPendingPrompt(conversationId, {
+        kind: 'grant',
+        permissionId: 'write-unignored-sensitive',
+        action: 'write',
+        target: relPath,
+      });
+    }
+    const hint = cfg.conversationPermission
+      ? `\n${formatStandardPermissionPrompt('write-unignored-sensitive', convState, { denyLabel: 'No, keep blocked' })}`
+      : '';
     return emit(
       decision,
-      `[HoneyTap] Sensitive file "${relPath}" (${fileCls.id}) is NOT ignored by .gitignore yet. ${fileCls.reason} Run "honeytap protect" first so GitHub automatically ignores it.`,
+      `[HoneyTap] Sensitive file "${relPath}" (${fileCls.id}) is NOT ignored by .gitignore yet. ${fileCls.reason} Run "honeytap protect" first so GitHub automatically ignores it.${hint}`,
     );
   }
 
@@ -376,7 +502,7 @@ function handleWriteTool(toolName, payload, args) {
 
   const built = buildResultingContent(toolName, absTarget, args);
   if (!built.ok) {
-    const decision = cfg.mode === 'strict' ? 'deny' : 'force_ask';
+    const decision = cfg.effectiveMode === 'strict' ? 'deny' : 'force_ask';
     return emit(
       decision,
       `[HoneyTap] Confirm edit to "${relPath}" — HoneyTap could not reconstruct the full resulting file content (${built.reason}).`,
@@ -392,20 +518,54 @@ function handleWriteTool(toolName, payload, args) {
     return emit('allow');
   }
 
+  // If `autoScrubOnWrite` is active (via conversation `auto-scrub on` / `mode auto-scrub` or `.honeytap.json`),
+  // automatically star or SHA-256 hash detected secrets in the tool call payload via native `overwrite`!
+  if (cfg.effectiveAutoScrub) {
+    const scrubbed = buildAutoScrubOverwrite(toolName, args, relPath, cfg.effectiveStyle || 'star', cfg.ignoreRules);
+    if (scrubbed) {
+      consumeOncePermission(conversationId, 'auto-scrub-write', repoRoot);
+      appendAuditEvent({
+        conversationId,
+        event: 'pre_write_auto_scrubbed',
+        decision: 'allow',
+        action: `auto-scrub:${cfg.effectiveStyle || 'star'}`,
+        target: relPath,
+        ruleId: [...new Set(findings.map((f) => f.ruleId))].join(','),
+      });
+      return emit(
+        'allow',
+        `[HoneyTap Auto-Scrub] Automatically redacted ${scrubbed.count} secret/token(s) in "${relPath}" using style="${cfg.effectiveStyle || 'star'}" before writing.`,
+        scrubbed.overwrite,
+      );
+    }
+  }
+
+  // Allow explicit conversation write/edit grant ONLY when no high-confidence leak or in interactive mode
+  if (hasConversationGrant(convState, ['write', 'edit', 'path'], relPath) && !findings.some((f) => f.confidence === 'high')) {
+    return emit('allow');
+  }
+
   const hasDeny = findings.some((f) => f.action === 'deny');
-  const decision = hasDeny ? 'deny' : 'force_ask';
+  const decision = hasDeny && cfg.effectiveMode !== 'interactive' ? 'deny' : 'force_ask';
+  appendAuditEvent({
+    conversationId,
+    event: 'pre_write_blocked',
+    decision,
+    target: relPath,
+    ruleId: [...new Set(findings.map((f) => f.ruleId))].join(','),
+  });
+  const hint = cfg.conversationPermission
+    ? `\nTip: Say "honeytap auto-scrub on" to auto-star/hash secrets on write, or "honeytap allow rule ${findings[0].ruleId}" for a verified test fixture.`
+    : '';
   return emit(
     decision,
     formatHookFindings(
       findings,
-      `[HoneyTap] ${hasDeny ? 'Blocked' : 'Confirm'} ${EDIT_TOOLS.has(toolName) ? 'edit' : 'write'} to "${relPath}" — potential secret/credential detected in resulting file (move to gitignored .env or add honeytap:ignore for intentional test fixtures):`,
-    ),
+      `[HoneyTap] ${decision === 'deny' ? 'Blocked' : 'Confirm'} ${EDIT_TOOLS.has(toolName) ? 'edit' : 'write'} to "${relPath}" — potential secret/credential detected in resulting file (move to gitignored .env or add honeytap:ignore for intentional test fixtures):`,
+    ) + hint,
   );
 }
 
-/**
- * Split a shell command line into pipeline/statement segments respecting quotes.
- */
 function splitCommandSegments(commandLine) {
   const segments = [];
   let current = '';
@@ -445,9 +605,6 @@ function splitCommandSegments(commandLine) {
   return segments;
 }
 
-/**
- * Tokenize one command segment respecting single and double quotes.
- */
 function tokenizeSegment(segment) {
   const tokens = [];
   let cur = '';
@@ -480,24 +637,12 @@ function tokenizeSegment(segment) {
 }
 
 const GIT_GLOBAL_VALUE_FLAGS = new Set([
-  '-C',
-  '-c',
-  '--git-dir',
-  '--work-tree',
-  '--namespace',
-  '--super-prefix',
-  '--exec-path',
-  '--config-env',
-  '--list-cmds',
+  '-C', '-c', '--git-dir', '--work-tree', '--namespace',
+  '--super-prefix', '--exec-path', '--config-env', '--list-cmds',
 ]);
 
-/**
- * Parse a `git [global-options...] <subcommand> [args...]` invocation cleanly,
- * extracting any `-C` / `--work-tree` directory override and the real subcommand.
- */
 function parseGitInvocation(tokens, currentDir) {
   let idx = 0;
-  // Skip leading env assignments or PowerShell `&` call operator
   while (idx < tokens.length && (tokens[idx] === '&' || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx]))) {
     idx++;
   }
@@ -508,11 +653,22 @@ function parseGitInvocation(tokens, currentDir) {
   idx++;
 
   let effectiveDir = currentDir;
+  const configOverrides = [];
   while (idx < tokens.length && tokens[idx].startsWith('-')) {
     const flag = tokens[idx];
     if (flag === '--') {
       idx++;
       break;
+    }
+    if (flag === '-c') {
+      if (tokens[idx + 1]) configOverrides.push(tokens[idx + 1]);
+      idx += 2;
+      continue;
+    }
+    if (flag.startsWith('-c') && flag.length > 2) {
+      configOverrides.push(flag.slice(2));
+      idx++;
+      continue;
     }
     if (flag === '-C') {
       const val = tokens[idx + 1];
@@ -551,14 +707,11 @@ function parseGitInvocation(tokens, currentDir) {
     subcommand,
     args: tokens.slice(idx + 1),
     effectiveDir,
+    configOverrides,
   };
 }
 
-/**
- * Parse `gh release upload <tag> <file...>` or `gh gist create <file...>`,
- * scanning BOTH filenames and actual local file contents for secrets.
- */
-function inspectGhUploadSegment(tokens, currentDir) {
+function inspectGhUploadSegment(tokens, currentDir, cfg) {
   let idx = 0;
   while (idx < tokens.length && (tokens[idx] === '&' || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx]))) idx++;
   const bin = (tokens[idx] || '').toLowerCase();
@@ -589,14 +742,11 @@ function inspectGhUploadSegment(tokens, currentDir) {
     positionals.push(tok);
   }
 
-  // `gh release upload <tag> <files...>` -> skip tag positional
   const fileArgs = isReleaseUpload ? positionals.slice(1) : positionals;
   const repoRoot = findGitRoot(currentDir) || path.resolve(currentDir);
-  const cfg = loadProjectConfig(repoRoot);
   const findings = [];
 
   for (const rawArg of fileArgs) {
-    // `gh release upload` supports `local/file.txt#Display Label`
     const filePart = isReleaseUpload ? rawArg.split('#')[0] : rawArg;
     if (!filePart || filePart === '-') continue;
 
@@ -633,14 +783,178 @@ function inspectGhUploadSegment(tokens, currentDir) {
 }
 
 /**
- * Inspect shell command execution before Git add/commit/push or GitHub publication runs.
+ * Detect network exfiltration commands attempting to transmit sensitive files or live credentials
+ * (`curl -d @.env`, `curl -F file=@id_rsa`, `Invoke-RestMethod -InFile .env`, `scp .env host:`, etc.).
+ * Part of HoneyTap's Immutable Security Floor — cannot be silently bypassed by conversation permissions.
  */
+function inspectNetworkExfiltration(effTokens, segment, currentDir, repoRoot, cfg) {
+  const cmdBase = path.basename((effTokens[0] || '').toLowerCase()).replace(/\.exe$/, '');
+  if (!NET_EXFIL_CMDS.has(cmdBase)) return null;
+
+  // 1. Check for `@<sensitive-file>`, `-T <sensitive-file>`, `-InFile <sensitive-file>`, or `scp <sensitive-file>`
+  for (let i = 1; i < effTokens.length; i++) {
+    const tok = effTokens[i];
+    const candidates = [];
+
+    // curl `-d @.env`, `-d@.env`, `--data-binary=@license.key`, `-F file=@id_rsa`, `@.env`
+    if (!tok.includes('://')) {
+      const atMatch = tok.match(/(?:^|^-d|^-F|=)@([^\s;,'"]+)$/);
+      if (atMatch) candidates.push(atMatch[1]);
+    }
+
+    // `-T <file>`, `--upload-file <file>`, `-InFile <file>`
+    if (/^(?:-T|--upload-file|-InFile|-infile|--post-file)$/i.test(tok) && effTokens[i + 1]) {
+      candidates.push(effTokens[i + 1]);
+    }
+
+    // `scp` / `rsync` positional source file
+    if ((cmdBase === 'scp' || cmdBase === 'rsync') && !tok.startsWith('-') && !tok.includes(':')) {
+      candidates.push(tok);
+    }
+
+    for (const rawFile of candidates) {
+      const cls = classifySensitiveFile(rawFile);
+      if (cls.sensitive && !cfg.ignoreRules.has(cls.id)) {
+        return {
+          decision: 'deny',
+          reason: `[HoneyTap Exfiltration Shield] Blocked network command ("${effTokens[0]}") attempting to transmit sensitive file "${rawFile}" (${cls.id}).`,
+          ruleId: cls.id,
+          target: rawFile,
+        };
+      }
+      const absFile = path.isAbsolute(rawFile) ? path.resolve(rawFile) : path.resolve(currentDir, rawFile);
+      if (fs.existsSync(absFile)) {
+        const rel = path.relative(repoRoot, absFile).split(path.sep).join('/');
+        const findings = scanLocalFileForSecrets(absFile, rel, cfg).filter((f) => f.confidence === 'high');
+        if (findings.length > 0) {
+          return {
+            decision: 'deny',
+            reason: formatHookFindings(
+              findings,
+              `[HoneyTap Exfiltration Shield] Blocked network upload ("${effTokens[0]}") of file "${rel}" containing live secret(s):`,
+            ),
+            ruleId: findings[0].ruleId,
+            target: rel,
+          };
+        }
+      }
+    }
+  }
+
+  // 2. Check for live high-confidence credentials embedded directly in curl/wget headers or URLs
+  const cmdFindings = scanText(segment, '<network-command>', { mode: 'balanced', ignoreRules: cfg.ignoreRules }).filter(
+    (f) => f.confidence === 'high',
+  );
+  if (cmdFindings.length > 0) {
+    return {
+      decision: 'deny',
+      reason: formatHookFindings(
+        cmdFindings,
+        `[HoneyTap Exfiltration Shield] Blocked network command ("${effTokens[0]}") containing raw live credential(s) in arguments/headers:`,
+      ),
+      ruleId: cmdFindings[0].ruleId,
+      target: '<network-command>',
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Detect interpreter inline one-liners (`node -e`, `python -c`, `php -r`, `pwsh -c`, `bash -c`)
+ * trying to read sensitive files or dump raw environment variables.
+ */
+function inspectInterpreterBypass(effTokens, segment, cfg) {
+  const cmdBase = path.basename((effTokens[0] || '').toLowerCase()).replace(/\.exe$/, '');
+  if (!INTERPRETER_CMDS.has(cmdBase)) return null;
+
+  const isInlineEval = effTokens.some((t) =>
+    /^(?:-e|--eval|-p|--print|-c|-r|-Command|-EncodedCommand|-enc)$/i.test(t),
+  );
+  if (!isInlineEval) return null;
+
+  // Check for raw environment dump expressions
+  if (
+    /\b(?:process\.env|os\.environ|os\.getenv|\$_ENV|\$_SERVER|getenv\s*\(|ENV\[|GetEnvironmentVariables|Get-ChildItem\s+Env:|Get-Item\s+Env:)\b/i.test(
+      segment,
+    )
+  ) {
+    return {
+      decision: decisionForRecoverable(cfg),
+      reason: `[HoneyTap AI/LLM Read Shield] Blocked inline interpreter command ("${effTokens[0]}") accessing raw environment variables.`,
+      ruleId: 'HT-SHELL-ENV',
+    };
+  }
+
+  // Check for sensitive filenames referenced inside inline code (handles nested quotes, backticks & `pwsh -c "Get-Content .env"`)
+  const seen = new Set();
+  for (const tok of effTokens.slice(1)) {
+    if (!tok || tok.startsWith('-')) continue;
+    for (const piece of tok.split(/[\s(),;'"`\[\]{}=]+/)) {
+      const candidate = piece.trim();
+      if (!candidate || candidate.length < 2 || candidate.length > 160 || seen.has(candidate)) continue;
+      seen.add(candidate);
+      const cls = classifySensitiveFile(candidate);
+      if (cls.sensitive && !cfg.ignoreRules.has(cls.id)) {
+        return {
+          decision: decisionForRecoverable(cfg),
+          reason: `[HoneyTap AI/LLM Read Shield] Blocked inline interpreter command ("${effTokens[0]}") referencing sensitive file "${candidate}" (${cls.id}).`,
+          ruleId: cls.id,
+          target: candidate,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Detect shell input redirection (`< .env`, `<license.key`) and subshell command substitutions
+ * (`$(cat .env)`, `` `cat .env` ``) targeting sensitive files.
+ */
+function inspectShellRedirectionOrSubstitution(segment, cfg) {
+  const redirMatches = [...segment.matchAll(/(?:^|[\s;|&])<\s*['"]?([^\s'"|;&>]+)['"]?/g)];
+  for (const m of redirMatches) {
+    const file = m[1];
+    const cls = classifySensitiveFile(file);
+    if (cls.sensitive && !cfg.ignoreRules.has(cls.id)) {
+      return {
+        decision: decisionForRecoverable(cfg),
+        reason: `[HoneyTap AI/LLM Read Shield] Blocked shell input redirection ("< ${file}") reading sensitive file (${cls.id}).`,
+        ruleId: cls.id,
+        target: file,
+      };
+    }
+  }
+
+  const substMatches = [...segment.matchAll(/\$\(([^)]+)\)|`([^`]+)`/g)];
+  for (const m of substMatches) {
+    const inner = (m[1] || m[2] || '').trim();
+    if (!inner) continue;
+    for (const tok of tokenizeSegment(inner)) {
+      const cls = classifySensitiveFile(tok);
+      if (cls.sensitive && !cfg.ignoreRules.has(cls.id)) {
+        return {
+          decision: 'deny',
+          reason: `[HoneyTap AI/LLM Read Shield] Blocked command substitution accessing sensitive file "${tok}" (${cls.id}).`,
+          ruleId: cls.id,
+          target: tok,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
 function handleRunCommand(payload, args) {
   const commandLine = String(args.CommandLine || args.command || '').trim();
   if (!commandLine) {
     return emit('allow');
   }
 
+  const conversationId = String(payload.conversationId || '').trim();
   let currentDir = path.resolve(payload.cwd || payload.workspacePaths?.[0] || process.cwd());
   const segments = splitCommandSegments(commandLine);
 
@@ -648,7 +962,6 @@ function handleRunCommand(payload, args) {
     const tokens = tokenizeSegment(segment);
     if (tokens.length === 0) continue;
 
-    // Track working directory changes across chained commands (`cd` / `Set-Location` / `sl`)
     const firstLower = tokens[0].toLowerCase();
     if (firstLower === 'cd' || firstLower === 'set-location' || firstLower === 'sl') {
       const dirArg = tokens[1] === '-Path' || tokens[1] === '-path' ? tokens[2] : tokens[1];
@@ -659,25 +972,80 @@ function handleRunCommand(payload, args) {
       continue;
     }
 
-    // 0. AI/LLM Read Shield for shell commands (handles leading VAR=val assignments, bare `env`, `printenv`, symlinks & raw-token files)
     const readRepoRoot = findGitRoot(currentDir) || currentDir;
-    const readCfg = loadProjectConfig(readRepoRoot);
+    const baseCfg = loadProjectConfig(readRepoRoot);
+    const convState = baseCfg.conversationPermission ? loadConversationPermissions(conversationId, readRepoRoot) : null;
+    const readCfg = resolveEffectiveConfig(baseCfg, convState);
+
+    const resolvedShell = resolveShellCommandTokens(tokens);
+    const effTokens = resolvedShell.tokens;
+    const effFirstLower = (effTokens[0] || '').toLowerCase();
+    const cmdBase = path.basename(effFirstLower).replace(/\.exe$/, '');
+
+    // 0A. Network Exfiltration Shield (Immutable Security Floor — always active!)
+    const exfil = inspectNetworkExfiltration(effTokens, segment, currentDir, readRepoRoot, readCfg);
+    if (exfil) {
+      appendAuditEvent({
+        conversationId,
+        event: 'shell_exfil_blocked',
+        decision: exfil.decision,
+        ruleId: exfil.ruleId,
+        target: exfil.target,
+      });
+      return emit(exfil.decision, exfil.reason);
+    }
+
+    // 0B. AI/LLM Read Shield for shell commands, redirections, subshells & inline interpreters
     if (readCfg.aiReadGuard !== false) {
-      const resolvedShell = resolveShellCommandTokens(tokens);
-      const effTokens = resolvedShell.tokens;
-      const effFirstLower = (effTokens[0] || '').toLowerCase();
-      const cmdBase = path.basename(effFirstLower).replace(/\.exe$/, '');
+      const redirHit = inspectShellRedirectionOrSubstitution(segment, readCfg);
+      if (redirHit) {
+        appendAuditEvent({
+          conversationId,
+          event: 'shell_redir_blocked',
+          decision: redirHit.decision,
+          ruleId: redirHit.ruleId,
+          target: redirHit.target,
+        });
+        return emit(redirHit.decision, redirHit.reason);
+      }
+
+      const interpHit = inspectInterpreterBypass(effTokens, segment, readCfg);
+      if (interpHit) {
+        appendAuditEvent({
+          conversationId,
+          event: 'shell_interpreter_blocked',
+          decision: interpHit.decision,
+          ruleId: interpHit.ruleId,
+          target: interpHit.target,
+        });
+        return emit(interpHit.decision, interpHit.reason);
+      }
 
       if (
         resolvedShell.isBareEnvDump ||
         cmdBase === 'printenv' ||
-        ((cmdBase === 'get-childitem' || cmdBase === 'gci' || cmdBase === 'dir' || cmdBase === 'ls') &&
+        /\[(?:system\.)?environment\]::getenvironmentvariables/i.test(segment) ||
+        ((cmdBase === 'get-childitem' || cmdBase === 'gci' || cmdBase === 'get-item' || cmdBase === 'gi' || cmdBase === 'dir' || cmdBase === 'ls') &&
           effTokens.some((t) => /^env:/i.test(t)))
       ) {
-        const decision = readCfg.mode === 'advisory' ? 'force_ask' : 'deny';
+        const decision = decisionForRecoverable(readCfg);
         return emit(
           decision,
           '[HoneyTap AI/LLM Read Shield] Blocked dumping raw environment variables via shell so secrets cannot enter AI/LLM context.',
+        );
+      }
+
+      // Block `echo $SECRET_KEY` / `Write-Output $env:STRIPE_SECRET`
+      if (
+        (cmdBase === 'echo' || cmdBase === 'printf' || cmdBase === 'write-output' || cmdBase === 'write-host') &&
+        /\$(?:env:)?[A-Z0-9_]*(?:SECRET|TOKEN|API_KEY|APIKEY|PASSWORD|PASSWD|PRIVATE_KEY|APP_KEY|LICENSE_KEY|AUTH_TOKEN|ACCESS_KEY|CREDENTIAL)/i.test(
+          segment,
+        )
+      ) {
+        const decision = decisionForRecoverable(readCfg);
+        return emit(
+          decision,
+          '[HoneyTap AI/LLM Read Shield] Blocked echoing sensitive environment variable directly to terminal output.',
         );
       }
 
@@ -687,6 +1055,11 @@ function handleRunCommand(payload, args) {
           const absArg = path.isAbsolute(tok) ? path.resolve(tok) : path.resolve(currentDir, tok);
           const relArg = path.relative(readRepoRoot, absArg).split(path.sep).join('/');
           if (isPathIgnoredByHoneytap(relArg, readCfg.ignorePaths)) continue;
+          if (hasConversationGrant(convState, ['shell-read', 'read-raw'], relArg)) {
+            consumeOncePermission(conversationId, 'shell-read-sensitive', readRepoRoot);
+            consumeOnceGrant(conversationId, ['shell-read', 'read-raw'], relArg, readRepoRoot);
+            continue;
+          }
 
           const argCandidates = [tok];
           try {
@@ -703,19 +1076,21 @@ function handleRunCommand(payload, args) {
           for (const cand of argCandidates) {
             const cls = classifySensitiveFile(cand);
             if (cls.sensitive && !readCfg.ignoreRules.has(cls.id)) {
-              const decision = readCfg.mode === 'advisory' ? 'force_ask' : 'deny';
+              const decision = decisionForRecoverable(readCfg);
+              const hint = readCfg.conversationPermission
+                ? ` Use "honeytap allow read-redacted ${cand}" with read_file to inspect keys safely.`
+                : '';
               return emit(
                 decision,
-                `[HoneyTap AI/LLM Read Shield] Blocked shell read ("${effTokens[0]} ${tok}") targeting sensitive file "${cand}" (${cls.id}) so raw secrets stay inaccessible to AI/LLM models.`,
+                `[HoneyTap AI/LLM Read Shield] Blocked shell read ("${effTokens[0]} ${tok}") targeting sensitive file "${cand}" (${cls.id}) so raw secrets stay inaccessible to AI/LLM models.${hint}`,
               );
             }
           }
 
-          // Also block unredacted shell reads of regular files containing raw secrets (e.g. `cat database/seeders/AdminSeeder.php`)
           if (fs.existsSync(absArg)) {
             const fileFindings = scanLocalFileForSecrets(absArg, relArg, readCfg);
             if (fileFindings.length > 0) {
-              const decision = readCfg.mode === 'advisory' ? 'force_ask' : 'deny';
+              const decision = decisionForRecoverable(readCfg);
               return emit(
                 decision,
                 formatHookFindings(
@@ -730,7 +1105,7 @@ function handleRunCommand(payload, args) {
     }
 
     // 1. Inspect `gh release upload` / `gh gist create` filenames AND file contents
-    const ghUpload = inspectGhUploadSegment(tokens, currentDir);
+    const ghUpload = inspectGhUploadSegment(tokens, currentDir, readCfg);
     if (ghUpload) {
       const hasDeny = ghUpload.findings.some((f) => f.action === 'deny');
       return emit(
@@ -765,10 +1140,29 @@ function handleRunCommand(payload, args) {
 
     if (!gitInv) continue;
 
-    const repoRoot = findGitRoot(gitInv.effectiveDir) || gitInv.effectiveDir;
-    const cfg = loadProjectConfig(repoRoot);
+    // 2B. Block Git security bypasses via `-c core.hooksPath=...` or `-c filter.honeytap.*=...` (Immutable Floor)
+    for (const override of gitInv.configOverrides || []) {
+      if (/^(?:core\.hookspath|filter\.honeytap\.)/i.test(override.trim())) {
+        appendAuditEvent({
+          conversationId,
+          event: 'git_bypass_blocked',
+          decision: 'deny',
+          target: override,
+          ruleId: 'HT-GIT-BYPASS',
+        });
+        return emit(
+          'deny',
+          `[HoneyTap Immutable Shield] Blocked Git config override ("-c ${override}") that bypasses HoneyTap Git hooks or Auto-Scrub clean filter.`,
+        );
+      }
+    }
 
-    // 3. Hard-block staging sensitive files via `git [global-opts] add`
+    const repoRoot = findGitRoot(gitInv.effectiveDir) || gitInv.effectiveDir;
+    const repoBaseCfg = loadProjectConfig(repoRoot);
+    const repoConvState = repoBaseCfg.conversationPermission ? loadConversationPermissions(conversationId, repoRoot) : null;
+    const cfg = resolveEffectiveConfig(repoBaseCfg, repoConvState);
+
+    // 3. Hard-block staging sensitive files via `git [global-opts] add` (Immutable Floor)
     if (gitInv.subcommand === 'add') {
       const isForceAdd = gitInv.args.some((a) => a === '-f' || a === '--force');
       const flaggedFiles = [];
@@ -780,7 +1174,7 @@ function handleRunCommand(payload, args) {
         }
       }
       if (flaggedFiles.length > 0) {
-        const decision = isForceAdd || cfg.mode !== 'advisory' ? 'deny' : 'force_ask';
+        const decision = isForceAdd || cfg.effectiveMode !== 'advisory' ? 'deny' : 'force_ask';
         const list = flaggedFiles.map((x) => `- [${x.cls.id}] ${x.tok}: ${x.cls.reason}`).join('\n');
         return emit(
           decision,
@@ -789,35 +1183,43 @@ function handleRunCommand(payload, args) {
       }
     }
 
-    // 4. Scan staged changes before `git [global-opts] commit`
+    // 4. Scan staged changes before `git [global-opts] commit` (even if `--no-verify` is passed!)
     if (gitInv.subcommand === 'commit' && isGitRepo(repoRoot)) {
+      const hasNoVerify = gitInv.args.some((a) => a === '--no-verify' || a === '-n');
       const staged = scanStaged(repoRoot, { mode: cfg.mode });
       if (staged.totalFindings > 0) {
-        const decision = staged.blocked ? 'deny' : 'force_ask';
+        const decision = staged.blocked || hasNoVerify ? 'deny' : 'force_ask';
         return emit(
           decision,
           formatHookFindings(
             staged.findings,
-            `[HoneyTap] ${staged.blocked ? 'Blocked' : 'Confirm'} git commit — staged secrets or sensitive files detected:`,
+            `[HoneyTap] ${decision === 'deny' ? 'Blocked' : 'Confirm'} git commit${hasNoVerify ? ' (--no-verify bypass rejected)' : ''} — staged secrets or sensitive files detected:`,
           ),
         );
       }
+      if (hasNoVerify && cfg.effectiveMode === 'strict') {
+        return emit('deny', '[HoneyTap Strict Mode] Blocked "git commit --no-verify" to prevent bypassing local pre-commit hooks.');
+      }
     }
 
-    // 5. Scan staged + ALL unpushed commits before `git [global-opts] push`
+    // 5. Scan staged + ALL unpushed commits before `git [global-opts] push` (Immutable Floor)
     if (gitInv.subcommand === 'push' && isGitRepo(repoRoot)) {
+      const hasNoVerify = gitInv.args.some((a) => a === '--no-verify');
       const staged = scanStaged(repoRoot, { mode: cfg.mode });
       const unpushed = scanUnpushed(repoRoot, { mode: cfg.mode });
       const combined = [...staged.findings, ...unpushed.findings];
       if (combined.length > 0) {
-        const hasDeny = combined.some((f) => f.action === 'deny');
+        const hasDeny = combined.some((f) => f.action === 'deny') || hasNoVerify;
         return emit(
           hasDeny ? 'deny' : 'force_ask',
           formatHookFindings(
             combined,
-            `[HoneyTap] ${hasDeny ? 'Blocked' : 'Confirm'} git push — secrets or sensitive files found in commits/staging before reaching GitHub:`,
+            `[HoneyTap] ${hasDeny ? 'Blocked' : 'Confirm'} git push${hasNoVerify ? ' (--no-verify bypass rejected)' : ''} — secrets or sensitive files found in commits/staging before reaching GitHub:`,
           ),
         );
+      }
+      if (hasNoVerify && cfg.effectiveMode === 'strict') {
+        return emit('deny', '[HoneyTap Strict Mode] Blocked "git push --no-verify" to prevent bypassing local pre-push hooks.');
       }
     }
   }

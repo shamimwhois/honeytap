@@ -1,7 +1,7 @@
 {
   "name": "honeytap",
-  "version": "2.0.0",
-  "description": "HoneyTap — 6-Layer Zero-Leak Secret Shield, Auto-Star/SHA-256 Git Scrubber, Live AI/LLM/VLM Read Redaction, Auto-.gitignore, Native Git Hooks & Multi-IDE Agent Skills Package.",
+  "version": "2.3.0",
+  "description": "HoneyTap — 6-Layer Zero-Leak Secret Shield, Multi-Scope Permission Control Center (Once / Conversation Auto / Permanent — 12 Opt-In Disabled-by-Default Permissions), Full Secret-Safe GitHub Automation CLI, Auto-Star/SHA-256 Scrubber & Multi-IDE Agent Skills Package.",
   "type": "module",
   "license": "MIT",
   "author": {
@@ -21,6 +21,8 @@
     ".": "./index.js",
     "./scanner": "./lib/scanner.mjs",
     "./sanitizer": "./lib/sanitizer.mjs",
+    "./permissions": "./lib/permissions.mjs",
+    "./github": "./lib/github-automation.mjs",
     "./ai-shield": "./lib/ai-shield.mjs",
     "./gitignore": "./lib/gitignore.mjs",
     "./rules": "./lib/rules.mjs",
@@ -60,6 +62,10 @@
     "validate": "node scripts/validate-plugin.mjs",
     "scan": "node bin/honeytap.mjs scan . --working-tree --fail-on-block",
     "sanitize": "node bin/honeytap.mjs sanitize . --style star",
+    "permit": "node bin/honeytap.mjs permit list",
+    "gh:status": "node bin/honeytap.mjs gh status .",
+    "gh:review": "node bin/honeytap.mjs gh review .",
+    "audit-log": "node bin/honeytap.mjs audit-log --limit 25",
     "ai-shield": "node bin/honeytap.mjs ai-shield .",
     "protect": "node bin/honeytap.mjs protect . --untrack --git-hooks --auto-scrub --ai-shield",
     "list-skills": "node bin/honeytap.mjs list"

@@ -1,14 +1,15 @@
 # HoneyTap — Universal Cross-IDE Agent Instructions
 
-**HoneyTap (`v2.0.0`)** is a zero-dependency 6-layer security shield preventing API keys, traditional tokens, Laravel seeder/factory credentials, commercial license keys, private keys, database passwords, and `.env` files from ever reaching GitHub or LLM/VLM context windows.
+**HoneyTap (`v2.3.0`)** is a zero-dependency 6-layer security shield + **Multi-Scope Permission Control Center** (`once` / `conversation` / `permanent`, 12 opt-in permissions all disabled by default) + **Full Secret-Safe GitHub Automation** CLI (`review`, `ship`, `sync`, `pr`, `version`, `release`, `issues`, `ci`, `repo`, `branch`) with 65 secret detectors.
 
 ## Operating Contract
 
-1. **Always-On Guardrails**: Follow [`rules/AGENTS.md`](rules/AGENTS.md) (**15 Zero-Leak Rules**) across every file read, write, edit, `git add`, `git commit`, and `git push`.
-2. **Skills (`skills/*/SKILL.md`)**: Activate the relevant skill from [`skills-catalog.json`](skills-catalog.json) (`honeytap-secret-shield`, `honeytap-ai-read-and-scrub`, `honeytap-gitignore-guard`, `honeytap-git-hooks-and-ci`, `honeytap-incident-response`, `honeytap-env-and-vault-hygiene`).
-3. **Engineering Subagents (`agents/*.md`)**: Delegate repository audits to `honeytap-secret-guardian` and already-pushed leak cleanup to `honeytap-incident-responder`.
+1. **Always-On Guardrails**: Follow [`rules/AGENTS.md`](rules/AGENTS.md) (**20 Zero-Leak, Conversation Permission & GitHub Automation Rules**) across every prompt, file read/write/edit, shell command, task completion, and GitHub operation.
+2. **Skills (`skills/*/SKILL.md`)**: Activate the relevant skill from [`skills-catalog.json`](skills-catalog.json) (`honeytap-secret-shield`, `honeytap-github-automation`, `honeytap-conversation-permissions`, `honeytap-ai-read-and-scrub`, `honeytap-gitignore-guard`, `honeytap-git-hooks-and-ci`, `honeytap-incident-response`, `honeytap-env-and-vault-hygiene`).
+3. **Engineering Subagents (`agents/*.md`)**: Delegate repository security audits to `honeytap-secret-guardian`, already-pushed leak cleanup to `honeytap-incident-responder`, and end-to-end GitHub Review → Fix → Ship → PR/Release automation to `honeytap-github-autopilot`.
 4. **CLI Quick Reference**:
-   - Full protection (`.gitignore` + safe untrack + Git hooks + Auto-Star/SHA-256 Git Clean Filter + AI ignore shield): `node bin/honeytap.mjs protect . --untrack --git-hooks --auto-scrub --style hash --ai-shield`
-   - Scrub tokens in-place across any file (e.g., Laravel `database/seeders`, `database/factories`): `node bin/honeytap.mjs sanitize . --style star --write`
-   - Scan with redacted output: `node bin/honeytap.mjs scan . --working-tree --fail-on-block`
+   - Full protection: `node bin/honeytap.mjs protect . --untrack --git-hooks --auto-scrub --style hash --ai-shield`
+   - GitHub Automation: `node bin/honeytap.mjs gh status` | `gh mode ask|yes|auto|no` | `gh review .` | `gh ship . --pull -m "feat: ..."` | `gh version patch --tag` | `gh pr create` | `gh release create` | `gh ci status`
+   - Per-conversation permissions: `node bin/honeytap.mjs permit allow read-redacted .env --ttl 30m` | `permit mode interactive` | `permit auto-scrub on --style hash` | `permit lock`
+   - Redacted audit log: `node bin/honeytap.mjs audit-log --limit 25`
    - Validate HoneyTap itself: `node scripts/validate-plugin.mjs`

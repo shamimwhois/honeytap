@@ -9,6 +9,9 @@
  *   honeytap ignore <patterns...>  Add sensitive files/patterns to HoneyTap .gitignore block (+ --untrack)
  *   honeytap scan [dir]            Scan working-tree / staged / unpushed / history (text | json | sarif)
  *   honeytap sanitize [dir|file]   Auto-star (****) or SHA-256 hash (ht_sha256:...) tokens in ANY file
+ *   honeytap permit <action>       Manage conversation-scoped permissions (auto-applied per chat session)
+ *   honeytap gh <subcommand>       Full Secret-Safe GitHub Automation (status, mode, sync, review, ship, pr, version, release, issues, ci, repo, branch)
+ *   honeytap audit-log [opts]      View redacted local security & conversation permission audit trail
  *   honeytap ai-shield [dir]       Generate .cursorignore, .aiignore & .geminiignore AI/LLM read shields
  *   honeytap install-hooks [dir]   Install native Git pre-commit & pre-push hooks (+ optional --auto-scrub)
  *   honeytap uninstall-hooks [dir] Remove HoneyTap Git hook blocks & clean filter cleanly
@@ -29,7 +32,40 @@ import {
   uninstallGitCleanFilter,
   uninstallGitHooks,
 } from '../lib/git-hooks.mjs';
+import {
+  bumpVersion,
+  getRepoSnapshot,
+  manageBranch,
+  manageCi,
+  manageIssues,
+  managePr,
+  manageRelease,
+  manageRepo,
+  reviewRepository,
+  shipRepository,
+  syncRepository,
+} from '../lib/github-automation.mjs';
 import { protectRepository } from '../lib/gitignore.mjs';
+import {
+  PERMISSION_CATALOG,
+  clearAuditLog,
+  formatPermissionMatrixText,
+  formatPermissionsSummary,
+  getPermissionMatrix,
+  grantConversationPermission,
+  loadConversationPermissions,
+  normalizeScope,
+  parseTtlMinutes,
+  readAuditLog,
+  resolveActiveConversationId,
+  resolveEffectiveGithubAutomation,
+  revokeConversationPermissions,
+  setCatalogPermissions,
+  setConversationAutoScrub,
+  setConversationGithubMode,
+  setConversationMode,
+  setConversationStyle,
+} from '../lib/permissions.mjs';
 import { sanitizeRepository, sanitizeText } from '../lib/sanitizer.mjs';
 import {
   formatReport,
@@ -148,6 +184,36 @@ SECURITY COMMANDS:
                            (Alias: scrub)
                            Flags: --style star|hash, --write (default is dry-run), --include-sensitive-files,
                                   --target <dir>, --json
+  permit <subcommand>      Manage multi-scope HoneyTap permissions (all 12 opt-in permissions default to DISABLED)
+                           Scopes: --once (single use) | --conversation (session TTL) | --permanent (all conversations)
+                           Subcommands:
+                             list | status                      Show all 12 selectable permissions (ENABLED / DISABLED)
+                             enable <id1,id2|read|write|github|all>   Enable selected permission(s)
+                             disable <id1,id2|read|write|github|all>  Disable selected permission(s)
+                             select                             Interactive multi-select permission menu (TTY)
+                             mode <interactive|balanced|strict|advisory|auto-scrub>
+                             gh <ask|yes|auto|no|off>           Set GitHub automation mode
+                             style <star|hash>
+                             auto-scrub <on|off> [--style star|hash]
+                             allow <read-redacted|read-keys|read-raw|write|edit|rule|path|shell-read> <target>
+                             revoke [grant-id] | lock | reset   Revoke conversation grants (add --permanent to reset all)
+                           Flags: --scope <once|conversation|permanent>, --once, --conversation, --permanent,
+                                  --ttl <60m|2h|session>, --path <file-glob>, --conversation-id <id>, --target <dir>, --json
+  gh <subcommand>          Full Secret-Safe GitHub Automation Suite (alias: github)
+                           Subcommands:
+                             status [dir]                       Git/GitHub/HoneyTap preflight & mode snapshot
+                             mode <ask|yes|auto|no|off>         Set post-task GitHub prompt/automation mode
+                             sync [dir]                         Safe fetch + pull --rebase (--autostash)
+                             review [dir]                       HoneyTap secret scan + diff hygiene + PR feedback queue
+                             ship [dir]                         Secret-safe stage + commit + pull + push (-m, --pull, --auto-scrub, --no-push)
+                             version <patch|minor|major|X.Y.Z>  SemVer bump across manifests + CHANGELOG + --tag
+                             pr <list|view|create|checks|merge|comment|ready>
+                             release <list|view|create>
+                             issues <list|view|create|close|comment>
+                             ci <status|watch|logs|rerun|workflows>
+                             repo <view|security>
+                             branch <list|create|switch|clean>
+  audit-log [options]      Show redacted local security & permission audit trail (--limit <n>, --conversation <id>, --clear, --json)
   ai-shield [dir]          Manage .cursorignore, .aiignore & .geminiignore to hide secret files from LLMs/VLMs
                            Flags: --ignore <p1,p2>, --remove, --dry-run, --json
   install-hooks [dir]      Install Git pre-commit & pre-push hooks (+ optional --auto-scrub --style star|hash)
@@ -162,6 +228,11 @@ MULTI-IDE PACKAGING COMMANDS:
 
 EXAMPLES:
   honeytap protect . --untrack --git-hooks --auto-scrub --style hash --ai-shield
+  honeytap permit allow read-redacted .env --ttl 30m
+  honeytap permit mode interactive
+  honeytap permit auto-scrub on --style hash
+  honeytap permit lock
+  honeytap audit-log --limit 20
   honeytap sanitize database/seeders --style star --write
   honeytap sanitize . --style hash --write
   honeytap ai-shield .
@@ -572,6 +643,604 @@ function cmdHooks(argv, uninstall) {
   }
 }
 
+async function cmdPermit(argv) {
+  let conversationId = null;
+  let targetDir = process.cwd();
+  let scope = 'conversation';
+  let explicitScope = false;
+  let pathFilter = '*';
+  let ttlMinutes = 60;
+  let reason = '';
+  let style = null;
+  let asJson = false;
+  const positionals = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--json') asJson = true;
+    else if (arg === '--once') {
+      scope = 'once';
+      explicitScope = true;
+    } else if (arg === '--permanent' || arg === '--perm') {
+      scope = 'permanent';
+      explicitScope = true;
+    } else if (arg === '--conversation-scope' || arg === '--auto-conversation') {
+      scope = 'conversation';
+      explicitScope = true;
+    } else if (arg === '--scope') {
+      scope = normalizeScope(parseValueFlag(argv, i, arg));
+      explicitScope = true;
+      i++;
+    } else if (arg === '--conversation-id' || arg === '-c') {
+      conversationId = parseValueFlag(argv, i, arg);
+      i++;
+    } else if (arg === '--conversation') {
+      // Support both `--conversation` (as scope flag) and `--conversation <id>` (backwards compatible)
+      const next = argv[i + 1];
+      if (next && !next.startsWith('-') && !['list', 'status', 'enable', 'disable', 'select', 'mode', 'gh', 'style', 'auto-scrub', 'allow', 'grant', 'revoke', 'lock', 'reset'].includes(next)) {
+        conversationId = next;
+        i++;
+      } else {
+        scope = 'conversation';
+        explicitScope = true;
+      }
+    } else if (arg === '--ttl') {
+      ttlMinutes = parseTtlMinutes(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '--reason') {
+      reason = parseValueFlag(argv, i, arg);
+      i++;
+    } else if (arg === '--path') {
+      pathFilter = parseValueFlag(argv, i, arg);
+      i++;
+    } else if (arg === '--style') {
+      style = parseStyleValue(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '-t' || arg === '--target') {
+      targetDir = path.resolve(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '--all') {
+      positionals.push('--all');
+    } else if (!arg.startsWith('-')) {
+      positionals.push(arg);
+    } else {
+      throw new Error(`Unknown flag for permit: ${arg}`);
+    }
+  }
+
+  const sub = (positionals[0] || 'list').toLowerCase();
+  const resolvedCid = resolveActiveConversationId(targetDir, conversationId);
+
+  if (sub === 'list' || sub === 'status' || sub === 'show') {
+    const state = loadConversationPermissions(resolvedCid, targetDir);
+    const matrix = getPermissionMatrix(resolvedCid, targetDir);
+    if (asJson) {
+      console.log(
+        JSON.stringify(
+          {
+            command: 'permit',
+            subcommand: sub,
+            conversationId: resolvedCid,
+            enabledCount: matrix.filter((m) => m.enabled).length,
+            totalCount: matrix.length,
+            matrix,
+            state,
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    console.log(formatPermissionMatrixText(resolvedCid, targetDir));
+    console.log(`\nSummary: ${formatPermissionsSummary(state, resolvedCid, targetDir)}`);
+    console.log('Enable any permission anytime: honeytap permit enable <id1,id2> --scope <once|conversation|permanent>');
+    return;
+  }
+
+  if (sub === 'select') {
+    if (!process.stdin.isTTY) {
+      throw new Error('Interactive "permit select" requires a TTY. Use "honeytap permit list" and "honeytap permit enable <ids> --scope <once|conversation|permanent>".');
+    }
+    const matrix = getPermissionMatrix(resolvedCid, targetDir);
+    const rl = readline.createInterface({ input, output });
+    try {
+      console.log('\nHoneyTap Multi-Scope Permission Selector (all opt-in permissions default to DISABLED)\n');
+      matrix.forEach((m, idx) => {
+        const badge = m.enabled ? `[ENABLED: ${m.scope}]` : '[DISABLED]';
+        console.log(`  ${String(idx + 1).padStart(2)}) ${m.id.padEnd(26)} ${badge.padEnd(22)} ${m.label}`);
+      });
+      const pick = (await rl.question('\nEnter numbers or IDs to enable (comma-separated, e.g. 1,5,9 or "none"): ')).trim();
+      if (!pick || pick.toLowerCase() === 'none') {
+        console.log('No permissions changed.');
+        return;
+      }
+      const chosen = [];
+      for (const tok of pick.split(',').map((s) => s.trim()).filter(Boolean)) {
+        if (/^\d+$/.test(tok)) {
+          const item = PERMISSION_CATALOG[Number(tok) - 1];
+          if (!item) throw new Error(`Invalid selection number: ${tok}`);
+          chosen.push(item.id);
+        } else {
+          chosen.push(tok);
+        }
+      }
+      console.log('\nChoose permission scope:');
+      console.log('  1) Yes, allow this time                         [DEFAULT #1 : once]');
+      console.log('  2) Yes, and always allow for this conversation  [conversation auto]');
+      console.log('  3) Yes, and always allow (Permanent)            [permanent]');
+      const scopeAns = (await rl.question('\nSelect scope (1 / 2 / 3) [1]: ')).trim() || '1';
+      const scopeMap = { '1': 'once', '2': 'conversation', '3': 'permanent' };
+      const chosenScope = normalizeScope(scopeMap[scopeAns] || scopeAns, 'once');
+      const res = setCatalogPermissions(resolvedCid, chosen, {
+        enabled: true,
+        scope: chosenScope,
+        target: pathFilter,
+        ttlMinutes,
+        source: 'cli-select',
+      });
+      console.log(`\n[HoneyTap Permissions] Enabled [${res.changedIds.join(', ')}] under scope="${res.scope}".`);
+    } finally {
+      rl.close();
+    }
+    return;
+  }
+
+  if (sub === 'enable' || sub === 'disable') {
+    const enabled = sub === 'enable';
+    const rawIds = positionals.slice(1).flatMap((tok) => tok.split(',').map((s) => s.trim()).filter(Boolean));
+    if (rawIds.length === 0) {
+      throw new Error(`Usage: honeytap permit ${sub} <id1,id2|read|write|github|all> [--scope once|conversation|permanent]`);
+    }
+    const res = setCatalogPermissions(resolvedCid, rawIds, {
+      enabled,
+      scope,
+      target: pathFilter,
+      ttlMinutes,
+      source: 'cli',
+    });
+    if (asJson) {
+      console.log(JSON.stringify({ command: 'permit', subcommand: sub, conversationId: resolvedCid, ...res }, null, 2));
+      return;
+    }
+    console.log(
+      `[HoneyTap Permissions] ${enabled ? 'Enabled' : 'Disabled'} [${res.changedIds.join(', ')}] under scope="${res.scope}"${res.target !== '*' ? ` (target=${res.target})` : ''}.`,
+    );
+    return;
+  }
+
+  if (sub === 'mode') {
+    const modeVal = positionals[1];
+    if (!modeVal) throw new Error('Usage: honeytap permit mode <interactive|balanced|strict|advisory|auto-scrub> [--once|--conversation|--permanent]');
+    const state = setConversationMode(resolvedCid, modeVal, { scope, ttlMinutes, source: 'cli' });
+    if (asJson) {
+      console.log(JSON.stringify({ command: 'permit', subcommand: 'mode', scope, conversationId: resolvedCid, state }, null, 2));
+      return;
+    }
+    console.log(`[HoneyTap Permissions] Mode set (scope=${scope}) -> ${formatPermissionsSummary(state, resolvedCid, targetDir)}`);
+    return;
+  }
+
+  if (sub === 'gh' || sub === 'github') {
+    const ghModeVal = positionals[1];
+    if (!ghModeVal) throw new Error('Usage: honeytap permit gh <ask|yes|auto|no|off> [--once|--conversation|--permanent]');
+    const state = setConversationGithubMode(resolvedCid, ghModeVal, { scope, ttlMinutes: ttlMinutes || 120, source: 'cli' });
+    if (asJson) {
+      console.log(JSON.stringify({ command: 'permit', subcommand: 'gh', scope, conversationId: resolvedCid, state }, null, 2));
+      return;
+    }
+    console.log(`[HoneyTap GitHub Automation] Mode set (scope=${scope}) -> ${formatPermissionsSummary(state, resolvedCid, targetDir)}`);
+    return;
+  }
+
+  if (sub === 'style') {
+    const styleVal = positionals[1] || style;
+    if (!styleVal) throw new Error('Usage: honeytap permit style <star|hash> [--conversation|--permanent]');
+    const state = setConversationStyle(resolvedCid, styleVal, { scope, ttlMinutes, source: 'cli' });
+    if (asJson) {
+      console.log(JSON.stringify({ command: 'permit', subcommand: 'style', scope, conversationId: resolvedCid, state }, null, 2));
+      return;
+    }
+    console.log(`[HoneyTap Permissions] Style set (scope=${scope}) -> ${formatPermissionsSummary(state, resolvedCid, targetDir)}`);
+    return;
+  }
+
+  if (sub === 'auto-scrub' || sub === 'autoscrub') {
+    const toggle = (positionals[1] || 'on').toLowerCase();
+    const enabled = toggle === 'on' || toggle === 'true' || toggle === 'enable';
+    if (!enabled && toggle !== 'off' && toggle !== 'false' && toggle !== 'disable') {
+      throw new Error('Usage: honeytap permit auto-scrub <on|off> [--style star|hash] [--once|--conversation|--permanent]');
+    }
+    const state = setConversationAutoScrub(resolvedCid, enabled, { style, scope, ttlMinutes, source: 'cli' });
+    if (asJson) {
+      console.log(JSON.stringify({ command: 'permit', subcommand: 'auto-scrub', scope, conversationId: resolvedCid, state }, null, 2));
+      return;
+    }
+    console.log(`[HoneyTap Permissions] Auto-scrub updated (scope=${scope}) -> ${formatPermissionsSummary(state, resolvedCid, targetDir)}`);
+    return;
+  }
+
+  if (sub === 'allow' || sub === 'grant') {
+    const rawAction = (positionals[1] || '').toLowerCase();
+    const target = positionals[2];
+    if (!rawAction || !target) {
+      throw new Error('Usage: honeytap permit allow <read-redacted|read-keys|read-raw|write|edit|rule|path|shell-read> <target> [--once|--conversation|--permanent]');
+    }
+    const action = rawAction === 'read' ? 'read-redacted' : rawAction;
+    const { grant, state } = grantConversationPermission(resolvedCid, action, target, {
+      scope,
+      ttlMinutes,
+      reason,
+      source: 'cli',
+    });
+    if (asJson) {
+      console.log(JSON.stringify({ command: 'permit', subcommand: 'allow', conversationId: resolvedCid, grant, state }, null, 2));
+      return;
+    }
+    console.log(`[HoneyTap Permissions] Granted ${grant.id}: ${grant.action}(${grant.target}) under scope="${grant.scope}".`);
+    console.log(`  Active: ${formatPermissionsSummary(state, resolvedCid, targetDir)}`);
+    return;
+  }
+
+  if (sub === 'revoke' || sub === 'lock' || sub === 'reset' || sub === 'clear') {
+    const hasAll = positionals.includes('--all');
+    const maybeId = positionals[1] && positionals[1] !== '--all' ? positionals[1] : null;
+    const includePermanent = hasAll || (explicitScope && scope === 'permanent') || sub === 'reset';
+    const res = revokeConversationPermissions(resolvedCid, {
+      grantId: maybeId,
+      includePermanent,
+      workspacePath: targetDir,
+      source: 'cli',
+    });
+    if (asJson) {
+      console.log(JSON.stringify({ command: 'permit', subcommand: sub, includePermanent, conversationId: resolvedCid, ...res }, null, 2));
+      return;
+    }
+    console.log(
+      maybeId
+        ? `[HoneyTap Permissions] Revoked grant ${maybeId} (removed: ${res.removed}).`
+        : includePermanent
+          ? `[HoneyTap Permissions] Reset ALL conversation & permanent permissions back to DISABLED (removed: ${res.removed}).`
+          : `[HoneyTap Permissions] Locked & cleared conversation permissions (removed: ${res.removed}; pass --permanent to reset permanent permissions).`,
+    );
+    return;
+  }
+
+  throw new Error(
+    `Unknown permit subcommand "${sub}". Use: list, status, enable, disable, select, mode, gh, style, auto-scrub, allow, revoke, lock, reset.`,
+  );
+}
+
+function cmdAuditLog(argv) {
+  let limit = 25;
+  let conversationId = null;
+  let clear = false;
+  let asJson = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--json') asJson = true;
+    else if (arg === '--clear') clear = true;
+    else if (arg === '--limit' || arg === '-n') {
+      limit = Number(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '--conversation' || arg === '-c') {
+      conversationId = parseValueFlag(argv, i, arg);
+      i++;
+    } else {
+      throw new Error(`Unknown flag for audit-log: ${arg}`);
+    }
+  }
+
+  if (clear) {
+    const cleared = clearAuditLog();
+    if (asJson) console.log(JSON.stringify({ command: 'audit-log', cleared }, null, 2));
+    else console.log(`[HoneyTap Audit Log] ${cleared ? 'Cleared local redacted audit log.' : 'Audit log was already empty.'}`);
+    return;
+  }
+
+  const events = readAuditLog({ limit, conversationId });
+  if (asJson) {
+    console.log(JSON.stringify({ command: 'audit-log', count: events.length, events }, null, 2));
+    return;
+  }
+  if (events.length === 0) {
+    console.log('[HoneyTap Audit Log] No events recorded yet.');
+    return;
+  }
+  console.log(`[HoneyTap Audit Log] Showing last ${events.length} redacted event(s):`);
+  for (const e of events) {
+    const parts = [e.ts, e.event, e.decision ? `decision=${e.decision}` : '', e.action ? `action=${e.action}` : '', e.ruleId ? `rule=${e.ruleId}` : '', e.target ? `target=${e.target}` : ''].filter(Boolean);
+    console.log(`  - ${parts.join(' | ')}`);
+  }
+}
+
+function cmdGh(argv) {
+  let targetDir = process.cwd();
+  let conversationId = null;
+  let scope = 'conversation';
+  let ttlMinutes = 120;
+  let asJson = false;
+  let dryRun = false;
+  let pull = false;
+  let push = true;
+  let autoScrub = false;
+  let style = 'star';
+  let rebase = true;
+  let autostash = true;
+  let tag = false;
+  let changelog = true;
+  let draft = false;
+  let prerelease = false;
+  let autoMerge = false;
+  let mergeCommit = false;
+  let prRebase = false;
+  let watch = false;
+  let includeGh = true;
+  let message = '';
+  let title = '';
+  let body = '';
+  let base = '';
+  let notes = '';
+  let notesFile = '';
+  let stateFilter = 'open';
+  let limit = 20;
+  let remote = 'origin';
+  const labels = [];
+  const reviewers = [];
+  const positionals = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--json') asJson = true;
+    else if (arg === '--dry-run') dryRun = true;
+    else if (arg === '--pull') pull = true;
+    else if (arg === '--no-push') push = false;
+    else if (arg === '--auto-scrub') autoScrub = true;
+    else if (arg === '--no-rebase') rebase = false;
+    else if (arg === '--no-autostash') autostash = false;
+    else if (arg === '--tag') tag = true;
+    else if (arg === '--no-changelog') changelog = false;
+    else if (arg === '--draft') draft = true;
+    else if (arg === '--prerelease') prerelease = true;
+    else if (arg === '--auto') autoMerge = true;
+    else if (arg === '--merge') mergeCommit = true;
+    else if (arg === '--rebase') prRebase = true;
+    else if (arg === '--watch') watch = true;
+    else if (arg === '--offline') includeGh = false;
+    else if (arg === '--once') scope = 'once';
+    else if (arg === '--permanent' || arg === '--perm') scope = 'permanent';
+    else if (arg === '--scope') {
+      scope = normalizeScope(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '-t' || arg === '--target') {
+      targetDir = path.resolve(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '-c' || arg === '--conversation') {
+      conversationId = parseValueFlag(argv, i, arg);
+      i++;
+    } else if (arg === '--ttl') {
+      ttlMinutes = parseTtlMinutes(parseValueFlag(argv, i, arg), 120);
+      i++;
+    } else if (arg === '--style') {
+      style = parseStyleValue(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '-m' || arg === '--message') {
+      message = parseValueFlag(argv, i, arg);
+      i++;
+    } else if (arg === '--title') {
+      title = parseValueFlag(argv, i, arg);
+      i++;
+    } else if (arg === '--body') {
+      body = parseValueFlag(argv, i, arg);
+      i++;
+    } else if (arg === '--base') {
+      base = parseValueFlag(argv, i, arg);
+      i++;
+    } else if (arg === '--notes') {
+      notes = parseValueFlag(argv, i, arg);
+      i++;
+    } else if (arg === '--notes-file') {
+      notesFile = parseValueFlag(argv, i, arg);
+      i++;
+    } else if (arg === '--state') {
+      stateFilter = parseValueFlag(argv, i, arg);
+      i++;
+    } else if (arg === '--limit') {
+      limit = Number(parseValueFlag(argv, i, arg));
+      i++;
+    } else if (arg === '--remote') {
+      remote = parseValueFlag(argv, i, arg);
+      i++;
+    } else if (arg === '--label') {
+      labels.push(...parseValueFlag(argv, i, arg).split(',').map((s) => s.trim()).filter(Boolean));
+      i++;
+    } else if (arg === '--reviewer') {
+      reviewers.push(...parseValueFlag(argv, i, arg).split(',').map((s) => s.trim()).filter(Boolean));
+      i++;
+    } else if (!arg.startsWith('-')) {
+      positionals.push(arg);
+    } else {
+      throw new Error(`Unknown flag for gh: ${arg}`);
+    }
+  }
+
+  const sub = (positionals[0] || 'status').toLowerCase();
+  const maybeDir = positionals[1] && fs.existsSync(path.resolve(positionals[1])) && fs.statSync(path.resolve(positionals[1])).isDirectory()
+    ? path.resolve(positionals[1])
+    : null;
+  if (maybeDir && ['status', 'preflight', 'sync', 'pull', 'review', 'ship', 'push'].includes(sub)) {
+    targetDir = maybeDir;
+  }
+
+  const out = (data, humanText) => {
+    if (asJson) console.log(JSON.stringify(data, null, 2));
+    else console.log(humanText);
+  };
+
+  if (sub === 'mode' || sub === 'ask' || sub === 'yes' || sub === 'auto' || sub === 'no' || sub === 'off') {
+    const modeVal = sub === 'mode' ? positionals[1] : sub;
+    if (!modeVal) throw new Error('Usage: honeytap gh mode <ask|yes|auto|no|off> [--once|--conversation|--permanent]');
+    const resolvedCid = resolveActiveConversationId(targetDir, conversationId);
+    const state = setConversationGithubMode(resolvedCid, modeVal, { scope, ttlMinutes, source: 'cli' });
+    out(
+      { command: 'gh', subcommand: 'mode', scope, conversationId: resolvedCid, state },
+      `[HoneyTap GitHub Automation] Mode set (scope=${scope}) -> ${formatPermissionsSummary(state, resolvedCid, targetDir)}`,
+    );
+    return;
+  }
+
+  if (sub === 'status' || sub === 'preflight') {
+    const snap = getRepoSnapshot(targetDir, { includeGh });
+    const resolvedCid = resolveActiveConversationId(targetDir, conversationId);
+    const convState = loadConversationPermissions(resolvedCid, targetDir);
+    const cfg = loadProjectConfig(targetDir);
+    const effectiveGh = resolveEffectiveGithubAutomation(cfg, convState);
+    const data = {
+      command: 'gh',
+      subcommand: 'status',
+      effectiveGithubMode: effectiveGh.mode,
+      enabledCapabilities: effectiveGh.capabilities,
+      githubAutomationEnabled: cfg.githubAutomation?.enabled !== false,
+      snapshot: snap,
+    };
+    out(
+      data,
+      snap.isGitRepo
+        ? `[HoneyTap GitHub Status] ${snap.branch} (${snap.headSha}) | dirty=${snap.dirtyCount} ahead=${snap.ahead} behind=${snap.behind} | mode=${effectiveGh.mode} | remote=${snap.remoteUrl || 'none'} | version=${snap.currentVersion || snap.latestTag || 'unversioned'}`
+        : `[HoneyTap GitHub Status] Not a Git repository: ${targetDir}`,
+    );
+    return;
+  }
+
+  if (sub === 'sync' || sub === 'pull') {
+    const res = syncRepository(targetDir, { rebase, autostash, remote, dryRun });
+    out(res, `[HoneyTap GitHub Sync] ${res.action}${res.stdout ? ` — ${res.stdout}` : ''}`);
+    if (res.ok === false) process.exit(1);
+    return;
+  }
+
+  if (sub === 'review') {
+    const res = reviewRepository(targetDir, { includePr: includeGh });
+    out(
+      res,
+      `[HoneyTap GitHub Review] readyToShip=${res.readyToShip} | secrets=${res.security.workingTreeFindings + res.security.stagedFindings + res.security.unpushedFindings} (blocked=${res.security.blocked}) | hygieneIssues=${res.hygieneIssues.length}${res.prFeedback ? ` | PR #${res.prFeedback.number} (${res.prFeedback.reviewDecision || 'PENDING'}, failingChecks=${res.prFeedback.failingChecks.length})` : ''}`,
+    );
+    if (!res.readyToShip) process.exit(1);
+    return;
+  }
+
+  if (sub === 'ship' || sub === 'push') {
+    const res = shipRepository(targetDir, { message, pull, autoScrub, style, push, remote, dryRun });
+    out(
+      res,
+      res.ok
+        ? `${dryRun ? '[DRY RUN] ' : ''}[HoneyTap GitHub Ship] Complete on ${res.snapshot?.branch || res.branch} (committed=${Boolean(res.committed)}, pushed=${Boolean(res.pushed)}).`
+        : `[HoneyTap GitHub Ship] BLOCKED (${res.stage}): ${res.message}`,
+    );
+    if (!res.ok) process.exit(1);
+    return;
+  }
+
+  if (sub === 'version' || sub === 'bump') {
+    const bumpSpec = positionals[1];
+    if (!bumpSpec) throw new Error('Usage: honeytap gh version <patch|minor|major|X.Y.Z> [--tag] [--dry-run]');
+    const res = bumpVersion(targetDir, bumpSpec, { tag, changelog, dryRun });
+    out(
+      res,
+      `${dryRun ? '[DRY RUN] ' : ''}[HoneyTap Version] ${res.previousVersion} -> ${res.nextVersion} (files=${res.updatedFiles.length}, changelog=${res.changelogUpdated}, tag=${res.tagCreated ? res.tagName : 'none'})`,
+    );
+    return;
+  }
+
+  if (sub === 'pr') {
+    const prSub = positionals[1] || 'list';
+    const prNum = positionals[2];
+    const res = managePr(targetDir, prSub, {
+      number: prNum,
+      title,
+      body,
+      base,
+      draft,
+      labels,
+      reviewers,
+      state: stateFilter,
+      limit,
+      auto: autoMerge,
+      merge: mergeCommit,
+      rebase: prRebase,
+      watch,
+      dryRun,
+    });
+    out(res, `[HoneyTap GitHub PR] ${res.action} completed.${res.url ? ` ${res.url}` : ''}`);
+    if (res.ok === false) process.exit(1);
+    return;
+  }
+
+  if (sub === 'release') {
+    const relSub = positionals[1] || 'list';
+    const relTag = positionals[2];
+    const res = manageRelease(targetDir, relSub, {
+      tag: relTag,
+      title,
+      notes,
+      notesFile,
+      draft,
+      prerelease,
+      limit,
+      dryRun,
+    });
+    out(res, `[HoneyTap GitHub Release] ${res.action} completed.${res.url ? ` ${res.url}` : ''}`);
+    if (res.ok === false) process.exit(1);
+    return;
+  }
+
+  if (sub === 'issues' || sub === 'issue') {
+    const issSub = positionals[1] || 'list';
+    const issNum = positionals[2];
+    const res = manageIssues(targetDir, issSub, {
+      number: issNum,
+      title,
+      body,
+      comment: body || message,
+      labels,
+      state: stateFilter,
+      limit,
+      dryRun,
+    });
+    out(res, `[HoneyTap GitHub Issues] ${res.action} completed.${res.url ? ` ${res.url}` : ''}`);
+    return;
+  }
+
+  if (sub === 'ci' || sub === 'actions') {
+    const ciSub = positionals[1] || 'status';
+    const runId = positionals[2];
+    const res = manageCi(targetDir, ciSub, { runId, limit });
+    out(res, `[HoneyTap GitHub CI] ${res.action} completed.`);
+    if (res.ok === false) process.exit(1);
+    return;
+  }
+
+  if (sub === 'repo') {
+    const repoSub = positionals[1] || 'view';
+    const res = manageRepo(targetDir, repoSub, {});
+    out(res, `[HoneyTap GitHub Repo] ${res.action} completed.`);
+    return;
+  }
+
+  if (sub === 'branch') {
+    const brSub = positionals[1] || 'list';
+    const brName = positionals[2];
+    const res = manageBranch(targetDir, brSub, { name: brName, dryRun });
+    out(res, `[HoneyTap GitHub Branch] ${res.action} completed.`);
+    return;
+  }
+
+  throw new Error(
+    `Unknown gh subcommand "${sub}". Valid: status, mode, sync, review, ship, version, pr, release, issues, ci, repo, branch.`,
+  );
+}
+
 function cmdInitCi(argv) {
   let targetDir = process.cwd();
   let dryRun = false;
@@ -914,6 +1583,9 @@ async function main() {
   else if (cmd === 'ignore') cmdIgnore(rest);
   else if (cmd === 'scan') cmdScan(rest);
   else if (cmd === 'sanitize' || cmd === 'scrub') cmdSanitize(rest);
+  else if (cmd === 'permit' || cmd === 'permission' || cmd === 'permissions') await cmdPermit(rest);
+  else if (cmd === 'gh' || cmd === 'github') cmdGh(rest);
+  else if (cmd === 'audit-log' || cmd === 'audit') cmdAuditLog(rest);
   else if (cmd === 'filter-clean') cmdFilterClean(rest);
   else if (cmd === 'ai-shield') cmdAiShield(rest);
   else if (cmd === 'install-hooks') cmdHooks(rest, false);
